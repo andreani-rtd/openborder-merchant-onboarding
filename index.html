@@ -636,11 +636,13 @@ const F={
  products:[
   {id:'made_in',l:'Where are most of your products made?',type:'country',extra:['Several countries',NS],req:1},
   {id:'contains',l:'Do any of your products contain these?',type:'checks',o:CONTAINS,req:1,full:1,hint:'Pick all that apply.'},
-  {id:'no_intl_products',l:'Any products you don’t want sold internationally?',type:'textarea',full:1,ph:'Product names or collections. Leave blank if none.'},
-  {id:'wholesale',l:'Do you ship wholesale orders abroad?',type:'seg',o:['No','Rarely','Yes',NS],req:1,hint:'Wholesale or B2B means bulk orders to other businesses, such as shops or distributors.'},
-  {id:'wholesale_share',l:'Share of revenue from wholesale or B2B (%)',type:'number',min:0,max:100,if:d=>['Rarely','Yes'].includes(d.wholesale),hint:'A rough guess is fine.'},
-  {id:'high_value',l:'Do you ship personal-use orders worth over $2,500 internationally?',type:'seg',o:['No','Rarely','Yes',NS],req:1,hint:'A single order from one customer worth more than $2,500 in total.'},
-  {id:'high_value_share',l:'Share of revenue from those orders (%)',type:'number',min:0,max:100,if:d=>['Rarely','Yes'].includes(d.high_value),hint:'A rough guess is fine.'},
+  {id:'no_intl_products',l:'List SKU IDs that you don’t want to offer internationally',type:'textarea',full:1,ph:'One SKU ID per line. Leave blank if none.'},
+  {id:'wholesale',l:'Do you ship wholesale orders abroad?',type:'seg',o:['No','Rarely','Yes',NS],req:1,hint:'Wholesale or B2B means bulk orders to other businesses, such as shops or distributors.',full:1},
+  {id:'wholesale_note',type:'note',tone:'warn',if:d=>['Rarely','Yes'].includes(d.wholesale),l:'OpenBorder doesn’t support B2B. Wholesale and B2B orders can’t be shipped internationally with OpenBorder, so keep those on your current shipping setup.'},
+  {id:'wholesale_share',l:'Share of revenue from wholesale or B2B (%)',type:'number',min:0,max:100,if:d=>['Rarely','Yes'].includes(d.wholesale),hint:'A rough guess is fine.',full:1},
+  {id:'high_value',l:'Do you ship personal-use orders worth over $2,500 internationally?',type:'seg',o:['No','Rarely','Yes',NS],req:1,hint:'A single order from one customer worth more than $2,500 in total.',full:1},
+  {id:'high_value_note',type:'note',tone:'warn',if:d=>['Rarely','Yes'].includes(d.high_value),l:'OpenBorder doesn’t ship orders above $2,500. Orders over that value can’t go through OpenBorder.'},
+  {id:'high_value_share',l:'Share of revenue from those orders (%)',type:'number',min:0,max:100,if:d=>['Rarely','Yes'].includes(d.high_value),hint:'A rough guess is fine.',full:1},
   {id:'known_restrictions',l:'Anything else carriers should know about your products?',type:'textarea',full:1,ph:'e.g. supplements with ingredient limits, or items a carrier has restricted before'},
  ],
  billing:[
@@ -652,7 +654,6 @@ const F={
   {sec:'Invoices'},
   {id:'invoice_currency',l:'Which currency should we invoice you in?',type:'seg',o:['USD','CAD','GBP','EUR','AUD','Other'],def:'USD',req:1,full:1},
   {id:'invoice_currency_other',l:'Which currency?',req:1,if:d=>d.invoice_currency==='Other'},
-  {id:'po_required',l:'Do you need a purchase order (PO) number on our invoices?',type:'seg',o:['Yes','No',NS],full:1,hint:'Some finance teams need one on every invoice. Most small brands don’t.'},
   {sec:'Billing address'},
   {id:'bill_addr_same',l:'Same as our business address',type:'check'},
   ...addr('bill_',d=>d.bill_addr_same!=='Yes'),
@@ -729,7 +730,7 @@ function visFields(id){return [...(F[id]||[]),...(id==='markets'?CHECKOUT:[])].f
 const isUnsure=f=>!!f.unsure&&S.data[f.id+'_unsure']==='Yes';
 function fieldOk(f){
   if(f.type==='confirm')return !f.req||S.data[f.id]==='Yes';
-  if(f.type==='check')return true;
+  if(f.type==='check'||f.type==='note')return true;
   if(isUnsure(f))return true;
   const v=String(S.data[f.id]||'').trim();
   if(!v)return !f.req;
@@ -760,6 +761,7 @@ function renderSide(){
 function fieldHTML(x){
   const v=S.data[x.id]??'',id='fld_'+x.id,opts=optsOf(x);
   if(x.type==='confirm'){const on=v==='Yes';return `<label class="cf ${on?'on':''}"><input type="checkbox" data-cf="${x.id}" ${on?'checked':''}><span>${esc(x.l)}${x.req?'':' <span class="opt">(optional)</span>'}${x.hint?`<small>${esc(x.hint)}</small>`:''}</span></label>`}
+  if(x.type==='note')return `<div class="f full"><div class="note ${x.tone||''}" style="margin:0"><span class="ic">${x.tone==='warn'?'⚠️':'ℹ️'}</span><div>${esc(x.l)}</div></div></div>`;
   if(x.type==='check')return `<div class="f full"><label class="ck"><input type="checkbox" data-cf="${x.id}" ${v==='Yes'?'checked':''}>${esc(x.l)}</label></div>`;
   let inp;
   const un=isUnsure(x);
@@ -1262,7 +1264,7 @@ function intakePrefill(){
     daily_volume:d.daily_volume,duns:d.duns,tsa_status:d.tsa_verified?(d.tsa_verified==='Yes'?'Verified (merchant said)':d.tsa_verified==='No'?'Not verified (merchant said)':'Merchant not sure'):'',live_intl:d.live_intl,checkout_costs:cc,
     major_markets:[S.markets.length?'Launch with OpenBorder: '+S.markets.map(c=>CNAME[c]).join(', '):'',S.existing.length?'Sells today: '+S.existing.join(', '):'',d.test_market?'Test order first in '+CNAME[d.test_market]:''].filter(Boolean).join('. '),
     product_category:d.product_category,
-    known_restrictions:[d.what_you_sell?'Sells: '+d.what_you_sell:'',d.made_in?'Made in: '+d.made_in:'',d.contains?'Contains: '+d.contains:'',d.no_intl_products?'Not for international sale: '+d.no_intl_products:'',
+    known_restrictions:[d.what_you_sell?'Sells: '+d.what_you_sell:'',d.made_in?'Made in: '+d.made_in:'',d.contains?'Contains: '+d.contains:'',d.no_intl_products?'SKUs not for international sale: '+d.no_intl_products.split(/\s*[\n,]\s*/).filter(Boolean).join(', '):'',
       d.wholesale?'Wholesale abroad: '+d.wholesale+(d.wholesale_share?' ('+d.wholesale_share+'% of revenue)':''):'',d.high_value?'Orders over $2,500: '+d.high_value+(d.high_value_share?' ('+d.high_value_share+'% of revenue)':''):'',d.known_restrictions||''].filter(Boolean).join('. '),
     business_address:[d.biz_address1,d.biz_city,d.biz_state,d.biz_postal,d.hq_country].filter(Boolean).join(', '),business_phone:d.biz_phone,general_inbox:d.general_inbox,years_in_business:d.years_in_business,
     shopify_plan:isShopify()?d.shopify_plan:'',shopify_billing:isShopify()?d.shopify_billing:'',shopify_collab_code:isShopify()?(d.shopify_collab_code_unsure==='Yes'?'Merchant couldn’t find it':d.shopify_collab_code):'',
@@ -1270,7 +1272,7 @@ function intakePrefill(){
     dt_fee_paid_by:d.dt_fee,dt_fee_display:d.dt_fee_display,
     billing_name:d.billing_name,billing_email:d.billing_email,billing_phone:d.billing_phone,billing_address:[d.bill_address1,d.bill_city,d.bill_state,d.bill_postal,d.bill_country].filter(Boolean).join(', '),
     tax_id:d.tax_id_unsure==='Yes'?'Merchant doesn’t have one or isn’t sure':d.tax_id,tax_country:d.tax_country,tax_form:d.w9||d.w8||'',
-    invoice_currency:d.invoice_currency==='Other'?d.invoice_currency_other:d.invoice_currency,po_required:d.po_required,
+    invoice_currency:d.invoice_currency==='Other'?d.invoice_currency_other:d.invoice_currency,
     kickoff_questions:d.confirm_questions,
     competitors:d.live_intl==='Yes'&&d.current_provider?'Current provider: '+(d.current_provider==='Other'?d.current_provider_other||'Other':d.current_provider)+(d.switch_deadline?'. Must move off by '+d.switch_deadline+(d.switch_reason?' ('+d.switch_reason+')':''):''):'',
     go_live_date:d.switch_deadline||'',shipping_notes:[d.checkout_notes,d.dt_fee?'5% duty and tax fee: '+d.dt_fee+(d.dt_fee_display?' ('+d.dt_fee_display+')':''):''].filter(Boolean).join('. '),billing_contact:d.billing_email};
