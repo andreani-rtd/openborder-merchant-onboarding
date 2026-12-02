@@ -819,6 +819,8 @@ const F={
   {id:'shopify_collab_code',l:'Shopify collaborator request code',req:1,ph:'1234',pattern:/^\d{4}$/,patternMsg:'The code is 4 digits.',unsure:'I can’t find it. Help me on the kickoff call',if:shop,
     hint:'This lets our team ask for access to your store. In your Shopify admin go to Settings, then Users (or Users and permissions), then Security. The 4-digit code is in the Collaborators section. Only the store owner or an admin can see it.'},
   {id:'shopify_plan',l:'Shopify plan',type:'seg',o:['Basic','Grow','Advanced','Plus',NS],req:1,full:1,if:shop,hint:'You’ll see it in your Shopify admin under Settings, then Plan. OpenBorder works with Grow or higher.'},
+  {id:'plan_basic_note',type:'note',tone:'warn',html:1,l:()=>`We can’t onboard a store on Shopify Basic. Shopify only allows the OpenBorder carrier app to be installed on the Grow plan or higher. Contact <a href="mailto:onboarding@openborder.com">onboarding@openborder.com</a> to talk through your options.`,if:d=>shop(d)&&d.shopify_plan==='Basic'},
+  {id:'plan_discount_note',type:'note',l:'Heads up on discounts: when a cart has a discount, we calculate duties and taxes on the price before the discount. That’s how Shopify works on your plan. Shopify sends us the non-discounted amount, and our discount block, which lets us capture discounts, can only be installed on Shopify Plus.',if:d=>shop(d)&&['Grow','Advanced'].includes(d.shopify_plan)},
   {sec:'BigCommerce details',if:d=>d.channel==='BigCommerce'},
   {id:'bc_store',l:'BigCommerce store URL',req:1,ph:'yourstore.mybigcommerce.com',if:d=>d.channel==='BigCommerce'},
   {id:'bc_plan',l:'BigCommerce plan',type:'select',o:['Standard','Plus','Pro','Enterprise',NS],if:d=>d.channel==='BigCommerce'},
@@ -977,6 +979,7 @@ const isUnsure=f=>!!f.unsure&&S.data[f.id+'_unsure']==='Yes';
 function fieldOk(f){
   if(f.type==='confirm')return !f.req||S.data[f.id]==='Yes';
   if(f.type==='check'||f.type==='note')return true;
+  if(f.id==='shopify_plan'&&S.data.shopify_plan==='Basic')return false;
   if(isUnsure(f))return true;
   const v=String(S.data[f.id]||'').trim();
   if(!v)return !f.req;
@@ -1638,6 +1641,12 @@ function modal(html,onSave,saveLabel){
   r.querySelector('.modal-bg').onclick=e=>{if(e.target.classList.contains('modal-bg'))r.innerHTML=''};
   r.querySelector('#msave').onclick=()=>{if(onSave(r)!==false){r.innerHTML='';save();render()}};
 }
+const basicBlocked=()=>isShopify()&&S.data.shopify_plan==='Basic';
+function basicModal(){
+  modal(`<h3>Shopify Basic isn’t supported</h3><p style="margin-top:10px">Shopify only allows the OpenBorder carrier app to be installed on the <b>Grow</b> plan or higher, so we can’t install it on a Basic store.</p><p style="margin-top:10px">If you’re planning to upgrade, or want to talk through your options, contact your onboarding team at <a href="mailto:onboarding@openborder.com">onboarding@openborder.com</a>. You can continue once your store is on Grow or higher.</p>`,
+    ()=>{window.location.href='mailto:onboarding@openborder.com?subject='+encodeURIComponent((S.data.company_name||'Our store')+': Shopify Basic plan');},'Email onboarding@openborder.com');
+  const c=document.getElementById('mcancel');if(c)c.textContent='Close';
+}
 function collModal(c){
   const sel=new Set(c?c.products:[]);
   modal(`<h3>${c?'Edit collection':'New collection'}</h3><div class="f"><label for="cl_name">Collection name</label><input id="cl_name" value="${esc(c?c.name:'')}" placeholder="e.g. Heavy tubs"></div>
@@ -1660,8 +1669,9 @@ const findOv=key=>{const [a,b]=key.split(':');const s=findSvc(a);return s&&s.ove
 document.addEventListener('click',e=>{
   const t=e.target.closest('button');if(!t)return;
   const d=t.dataset;
-  if(d.go!==undefined){S.step=+d.go;save();render();window.scrollTo({top:0});return}
-  if(d.seg){S.data[d.seg]=d.v;if(d.seg==='live_intl'&&d.v==='No')S.existing=[];save();render();return}
+  if(d.go!==undefined){if(+d.go>STEPS.findIndex(s=>s.id==='channel')&&basicBlocked()){if(S.step!==STEPS.findIndex(s=>s.id==='channel')){S.step=STEPS.findIndex(s=>s.id==='channel');save();render();window.scrollTo({top:0})}basicModal();return}
+    S.step=+d.go;save();render();window.scrollTo({top:0});return}
+  if(d.seg){S.data[d.seg]=d.v;if(d.seg==='live_intl'&&d.v==='No')S.existing=[];save();render();if(d.seg==='shopify_plan'&&d.v==='Basic')basicModal();return}
   if(d.fclear){delete FILES[d.fclear];S.data[d.fclear]='';save();render();return}
   if(d.chk){const k=d.chk,o=FIELD_DEF[k].o,cur=list(S.data[k]);let next=cur.includes(d.v)?cur.filter(x=>x!==d.v):[...cur,d.v];
     if(k==='contains'&&next.includes(d.v))next=CONTAINS_EXCL.includes(d.v)?[d.v]:next.filter(x=>!CONTAINS_EXCL.includes(x));S.data[k]=o.filter(x=>next.includes(x)).join(', ');delete S.nc[k];save();render();return}
