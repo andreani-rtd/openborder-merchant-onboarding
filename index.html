@@ -86,7 +86,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 h1{font-size:26px;letter-spacing:-.02em;line-height:1.2;margin:0 0 8px;font-weight:700}
 .lede{color:var(--muted);margin:0 0 24px;max-width:62ch}
 .section-title{font-size:15px;font-weight:600;margin:26px 0 12px;padding-top:20px;border-top:1px solid var(--line)}
-.section-title:first-of-type{border-top:0;padding-top:0;margin-top:0}
+.panel > h1 + .lede + .section-title,.panel > h1 + .lede + .grid > .section-title:first-child{border-top:0;padding-top:0;margin-top:0}
 
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px}
 @media (max-width:600px){.grid{grid-template-columns:1fr}}
@@ -355,7 +355,7 @@ a{color:var(--teal)}
 .foot-note{font-size:13px;color:var(--muted);text-align:center;margin:20px 0 0}
 .btn-text{border:0;background:none;padding:4px;font-weight:700;color:var(--teal);cursor:pointer;font-size:13px;text-decoration:underline;text-underline-offset:3px}
 .section-title{font-size:17px;font-weight:700;letter-spacing:-.01em;margin:30px 0 16px;padding-top:22px;border-top:1px solid var(--line)}
-.section-title:first-of-type{border-top:0;padding-top:0;margin-top:0}
+.panel > h1 + .lede + .section-title,.panel > h1 + .lede + .grid > .section-title:first-child{border-top:0;padding-top:0;margin-top:0}
 .section-title + .lede{font-size:14px!important;color:var(--muted)!important;margin:-12px 0 16px!important}
 
 /* fields */
@@ -733,6 +733,8 @@ function countrySelectOpts(v,extra){return (extra||[]).map(o=>`<option ${o===v?'
 const flag=c=>String.fromCodePoint(...[...c].map(ch=>127397+ch.charCodeAt(0)));
 const COUNTRY_OPTS=['United States','United Kingdom','Canada','Australia','Netherlands','Mexico','China','Other'];
 const YN=['Yes','No'];
+const ACCESS=['No portal access','Operations (fulfillment portal)','Admin (full access)'];
+const hasOpsUser=()=>S.contacts.some(c=>c.email&&c.access&&c.access!==ACCESS[0]);
 const ROLES=['Signer / decision maker','Head of ecommerce','Operations','Marketing','Developer','Product','Finance','Customer service','Other'];
 const CARRIERS=['Asendia US','Asendia DE','Asendia HK','Asendia UK','DHL eCommerce','DHL Express','UPS','EPG','Starlinks','APC'];
 const ALL_COUNTRIES=COUNTRIES.map(x=>x.n);
@@ -761,7 +763,7 @@ const STEPS=[
  {id:'shipping',t:'Shipping rates',lede:'The shipping options your international customers see at checkout.'},
  {id:'products',t:'Your products',lede:'Carriers check these before they accept your goods. If you’re unsure about something, pick Not sure and we’ll check it with you.'},
  {id:'billing',t:'Billing and tax',lede:'For invoices. You can skip the tax form upload and send it later.'},
- {id:'confirm',t:'Before we start',lede:'How setup works. Tick each one so nothing surprises you later. If something isn’t clear, tell us at the bottom and we’ll explain it on your kickoff call.'},
+ {id:'confirm',t:'Before we start',lede:'How setup works. Tick each one so nothing surprises you later. If something isn’t clear, we’ll go through it on your kickoff call.'},
  {id:'review',t:'Review and submit',lede:'Check your answers, then send them to your OpenBorder onboarding team.'}
 ];
 const NS='Not sure';
@@ -864,7 +866,8 @@ const F={
   {id:'consol_carrier',l:'Do you have a carrier to ship the consolidated boxes to our consolidation center?',type:'seg',o:['Yes, we have our own carrier','No, we’ll use OpenBorder’s UPS'],req:1,full:1,hint:'This is the first mile: getting the consolidated boxes from your warehouse to our consolidation center.'},
   {id:'consol_carrier_name',l:'Which carrier?',req:1,ph:'e.g. FedEx Ground, a local courier',if:d=>d.consol_carrier==='Yes, we have our own carrier'},
   {id:'consol_note',type:'note',l:'You’ll book pickups for the consolidated boxes in the OpenBorder portal using our UPS account. We’ll include a step-by-step guide in your next-steps email.',if:d=>usesObUps(d)},
-  {id:'consol_invite_note',type:'note',tone:'warn',l:'Make sure to add your 3PL or warehouse manager in the Invite users section below, so we can send them an invite to the OpenBorder portal to book pickups.',if:d=>usesObUps(d)},
+  {id:'consol_invite_note',type:'note',tone:'warn',html:1,l:()=>`No one has OpenBorder portal access yet. Add your 3PL or warehouse manager with <b>Operations</b> access in the “Anyone else” section on the <button type="button" class="linkbtn" data-go="${STEPS.findIndex(s=>s.id==='team')}">Who we’ll work with</button> step, so we can invite them to print labels and book pickups.`,if:d=>usesObUps(d)&&!hasOpsUser()},
+  {id:'consol_invite_ok',type:'note',l:()=>`We’ll invite ${S.contacts.filter(c=>c.email&&c.access&&c.access!==ACCESS[0]).map(c=>c.name||c.email).join(', ')} to the OpenBorder portal to print labels and book pickups.`,if:d=>usesObUps(d)&&hasOpsUser()},
  ],
  markets:[
   {id:'live_intl',l:'Do you already sell internationally?',type:'seg',o:YN,req:1,full:1},
@@ -910,7 +913,6 @@ const F={
   {id:'c7',type:'confirm',req:1,l:'OpenBorder will send a seller-of-record clause to add to our Terms and Conditions.',hint:'A short paragraph for your store’s terms that explains OpenBorder’s role in international orders.'},
   {id:'c8',type:'confirm',req:1,if:()=>hasEU(),l:'EU customers need a withdrawal button and an EU returns policy on our storefront.',hint:'EU shoppers have a legal right to cancel online orders, and your store needs a clear way for them to do it.'},
   {id:'c9',type:'confirm',req:1,l:'Only direct-to-consumer orders are supported, not wholesale.'},
-  {id:'confirm_questions',l:'Anything above you’d like us to explain on your kickoff call?',type:'textarea',full:1,ph:'For example: what does the seller-of-record clause say?'},
  ],
  review:[]
 };
@@ -926,7 +928,7 @@ const optsOf=x=>typeof x.o==='function'?x.o(S.data):(x.o||[]);
 const SAME=[['ful_same',[['fc_contact_name','pc_name'],['fc_contact_role','pc_title'],['fc_contact_email','pc_email'],['fc_contact_phone','pc_phone']]],
  ['bill_same',[['billing_name','pc_name'],['billing_title','pc_title'],['billing_email','pc_email'],['billing_phone','pc_phone']]],
  ['bill_addr_same',[['bill_address1','biz_address1'],['bill_city','biz_city'],['bill_state','biz_state'],['bill_postal','biz_postal'],['bill_country','hq_country']]]];
-function syncSame(){const d=S.data;if(d.wms)d.label_flow=d.wms==='Other'?'In the OpenBorder portal':'Through our warehouse’s WMS or shipping software';delete d.own_carriers;SAME.forEach(([k,ps])=>{if(d[k]==='Yes')ps.forEach(([a,b])=>{d[a]=d[b]||''})})}
+function syncSame(){const d=S.data;S.users=S.contacts.filter(c=>c.email&&c.access&&c.access!==ACCESS[0]).map(c=>({name:c.name,email:c.email,role:c.access}));if(d.wms)d.label_flow=d.wms==='Other'?'In the OpenBorder portal':'Through our warehouse’s WMS or shipping software';delete d.own_carriers;SAME.forEach(([k,ps])=>{if(d[k]==='Yes')ps.forEach(([a,b])=>{d[a]=d[b]||''})})}
 function applyDefaults(){Object.values(FIELD_DEF).forEach(f=>{if(f.def&&S.data[f.id]==null)S.data[f.id]=f.def})}
 const FILES={};
 
@@ -943,6 +945,7 @@ function save(){syncSame();try{localStorage.setItem('ob-onb-v5',JSON.stringify(S
 load();
 if(S.started==null)S.started=S.step>0||S.launched||Object.keys(S.data).length>4;
 applyDefaults();
+(S.users||[]).forEach(u=>{if(u.email&&!S.contacts.some(c=>c.email===u.email))S.contacts.push({name:u.name||'',email:u.email,phone:'',role:'Operations',access:/admin/i.test(u.role)?ACCESS[2]:ACCESS[1]})});
 delete S.data.subscriptions_intl;delete S.data.subs_intl_allow;delete S.data.shopify_billing;delete S.data.dt_fee_display;
 
 if(!S.comp)S.comp={carriers:{},restrictions:[]};
@@ -1036,10 +1039,18 @@ const TOP={},P={};
 
 P.team=()=>{
   const ro=r=>ROLES.map(o=>`<option ${o===r?'selected':''}>${esc(o)}</option>`).join('');
-  return `<h3 class="section-title">Anyone else <span class="opt muted" style="font-weight:400">(optional)</span></h3><p class="lede" style="margin-bottom:12px">We run onboarding in a shared Slack channel and invite the people above. Add anyone else who should be in it, like a developer if you’ll connect through our API, or your marketing lead.</p>
-  <div class="tbl"><table><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th></th></tr></thead><tbody>
-  ${S.contacts.map((r,i)=>`<tr><td><input data-ct="${i}" data-k="name" value="${esc(r.name)}" aria-label="Name"></td><td><input type="email" data-ct="${i}" data-k="email" value="${esc(r.email)}" aria-label="Email"></td><td><input type="tel" data-ct="${i}" data-k="phone" value="${esc(r.phone)}" aria-label="Phone"></td><td><select data-ct="${i}" data-k="role" aria-label="Role"><option value="">Select role</option>${ro(r.role)}</select></td><td><button class="btn sec sm" data-delct="${i}" aria-label="Remove contact">×</button></td></tr>`).join('')||'<tr><td colspan="5" class="muted">No contacts yet</td></tr>'}
-  </tbody></table></div><button class="btn sec sm" id="addct" style="margin-top:10px">Add contact</button>`;
+  const ac=a=>ACCESS.map(o=>`<option ${o===(a||ACCESS[0])?'selected':''}>${esc(o)}</option>`).join('');
+  const warn=usesObUps(S.data)&&!hasOpsUser();
+  return `<h3 class="section-title" id="anyone-else">Anyone else, and OpenBorder portal access <span class="opt muted" style="font-weight:400">(optional)</span></h3><p class="lede" style="margin-bottom:12px">We run onboarding in a shared Slack channel and invite the people above. Add anyone else who should be in it, and pick who needs access to the OpenBorder portal. For example, your 3PL or warehouse manager (Operations access), a developer if you’ll connect through our API, or your marketing lead.</p>
+  ${warn?`<div class="note warn"><span class="ic">⚠️</span><div>You’re using OpenBorder’s UPS for the first mile. Add your 3PL or warehouse manager here with <b>Operations</b> portal access, so we can invite them to print labels and book pickups.</div></div>`:''}
+  ${S.contacts.map((r,i)=>`<div class="box person"><div class="grid">
+   <div class="f"><label for="ct_n${i}">Name</label><input id="ct_n${i}" data-ct="${i}" data-k="name" value="${esc(r.name)}"></div>
+   <div class="f"><label for="ct_e${i}">Email</label><input id="ct_e${i}" type="email" data-ct="${i}" data-k="email" value="${esc(r.email)}"></div>
+   <div class="f"><label for="ct_p${i}">Phone <span class="opt">(optional)</span></label><input id="ct_p${i}" type="tel" data-ct="${i}" data-k="phone" value="${esc(r.phone)}"></div>
+   <div class="f"><label for="ct_r${i}">Role</label><select id="ct_r${i}" data-ct="${i}" data-k="role"><option value="">Select role</option>${ro(r.role)}</select></div>
+   <div class="f full"><label for="ct_a${i}">OpenBorder portal access</label><select id="ct_a${i}" data-ct="${i}" data-k="access">${ac(r.access)}</select></div></div>
+   <button type="button" class="btn-text" data-delct="${i}" style="margin-top:8px">Remove ${esc(r.name||'this person')}</button></div>`).join('')}<button class="btn sec sm" id="addct" style="margin-top:10px">Add person</button>
+  <p class="muted" style="margin-top:10px;font-size:13px">Portal users created during onboarding are removed if no first order arrives within 60 days of install.</p>`;
 };
 
 TOP.channel=()=>{
@@ -1119,7 +1130,7 @@ const routeOf=c=>{const r=routeInfo(c);return r&&r.name};
 function routingTable(){
   return `<div class="tbl" style="margin-top:12px"><table><thead><tr><th>Market</th><th>Fulfilled by</th><th>WMS</th><th>Labels</th></tr></thead><tbody>${S.markets.map(c=>{const r=routeInfo(c);return `<tr><td>${flag(c)} ${esc(CNAME[c])}</td>${r?`<td>${esc(r.name)}</td><td>${esc(r.wms)||'<span class="missing">Not set</span>'}</td><td>${esc(r.method)||'<span class="missing">Not set</span>'}</td>`:'<td colspan="3"><span class="missing">No location assigned</span></td>'}</tr>`}).join('')}</tbody></table></div>`;
 }
-P.fc=()=>usersPanel();
+P.fc=()=>'';
 P.routing=()=>fcRouting();
 function fcRouting(){
   if(!S.markets.length)return `<div class="note warn"><span class="ic">⚠️</span><div>Pick launch markets on the <button class="linkbtn" data-go="${STEPS.findIndex(s=>s.id==='markets')}">Markets step</button> first. Then choose which location ships to each one.</div></div>`;
@@ -1361,10 +1372,6 @@ P.billing=()=>{
   return `<h3 class="section-title">Contract and merchant rate card</h3><div class="uploads">${up('msa','Signed MSA','PDF of the signed contract')}${up('ratecard','Merchant rate card','Fees and shipping rates sent to the merchant (PDF, Excel or CSV)')}</div>${action}
   <p class="muted" style="margin-top:8px">Fields fill in automatically after upload and are marked Check, with where each value came from.</p>${partnerBox()}`;
 };
-function usersPanel(){const need=usesObUps(S.data)&&!S.users.length;return `<h3 class="section-title">Invite users to the OpenBorder portal ${usesObUps(S.data)?'':'<span class="opt muted" style="font-weight:400">(optional)</span>'}</h3>${usesObUps(S.data)?`<div class="note warn" style="margin-top:0"><span class="ic">⚠️</span><div>Make sure to add your 3PL or warehouse manager here, so we can send them an invite to the OpenBorder portal to print labels and book UPS pickups.${need?' <b>No one added yet.</b>':''}</div></div>`:''}<div class="box" style="margin-top:0"><h4>Team access</h4><p>Invite people who need the admin or fulfillment portal.</p>
- ${S.users.length?`<div class="loc-list">${S.users.map((u,i)=>`<div class="loc"><span>${esc(u.email)} · ${esc(u.role)}</span><button class="btn sec sm" data-deluser="${i}">Remove</button></div>`).join('')}</div>`:''}
- <button class="btn sec sm" id="adduser" style="margin-top:10px">Invite user</button>
- <p style="margin-top:10px;font-size:13px">Users created during onboarding are removed if no first order arrives within 60 days of install.</p></div>`}
 P.billing=()=>'';
 
 /* ---------- extraction ---------- */
@@ -1469,24 +1476,29 @@ function buildPayload(){
 const STATUS={auto:['auto','Automated'],manual:['manual','Ops'],hold:['hold','Held'],later:['later','Later']};
 function nextSteps(){
   const d=S.data,tm=d.test_market?CNAME[d.test_market]:'your first market',n=S.markets.length;
+  const ops=S.contacts.filter(c=>c.email&&c.access&&c.access!==ACCESS[0]).map(c=>c.name||c.email);
+  const wmsName=d.wms==='Other'?(d.wms_other||'your WMS'):d.wms;
   const st=[{t:'Share your details',who:'You',d:'Your answers go to your onboarding team.'},
-   {t:'We verify your business and review your products',who:'OpenBorder',d:'We check your DUNS number, classify your products and confirm them with our carriers.'}];
+   {t:'Watch for your kickoff call email',who:'OpenBorder',d:'Your onboarding team emails you to book your kickoff call, and invites the people you added to a shared Slack channel.'}];
+  if(isShopify())st.push({t:'Approve our Shopify collaborator request',who:'You',d:d.shopify_collab_code_unsure==='Yes'?'We’ll find your collaborator code together on the kickoff call, then you approve the request with full access.':'Look for it in your Shopify admin and approve it with full access.'});
+  const tp=d.fc_operator==='A 3PL'?(d.threepl_name||'your 3PL'):d.fc_operator==='An OpenBorder fulfillment center'?'':'your warehouse';
+  st.push({t:'We verify your business',who:'OpenBorder',d:`We verify your DUNS number${tp?` and confirm ${tp} is TSA verified`:''}.`});
+  st.push({t:'Product compliance review',who:'OpenBorder',d:'We classify your products and confirm them with our carriers before your first order ships.'});
   if(isAPI())st.push({t:'Connect your site to our API',who:'You',d:d.api_sandbox==='Yes'?'Your developer gets test keys first, then live keys before launch.':'Your developer gets API keys and connects your site.'});
   else if(d.channel==='BigCommerce')st.push({t:'Connect your BigCommerce store',who:'Together',d:'We send the connection steps. Your onboarding team can set up markets and shipping with you on a 15-minute call, or do it for you.'});
   else st.push({t:'Install the OpenBorder app on Shopify',who:'You',d:'We’ll send the install link. Your onboarding team can set up markets and shipping with you on a 15-minute call, or do it for you.'});
-  const lf=d.label_flow;
-  if(lf==='In the OpenBorder portal')st.push({t:'Learn to print labels and book pickups',who:'You',d:'A short guide to the OpenBorder portal, plus a walkthrough if you want one.'});
-  else if(lf==='Through our warehouse’s WMS or shipping software'){const w=d.wms&&d.wms!=='None'?(d.wms==='Other'?d.wms_other||'the WMS':d.wms):'the shipping software';
-    if(d.fc_operator==='A 3PL')st.push({t:`We set up ${d.threepl_name||'your 3PL'} to print OpenBorder labels`,who:'OpenBorder',d:`We work with your 3PL directly to connect ${w}, and loop you in only if they need your approval.`});
-    else st.push({t:`Connect ${w} to OpenBorder labels`,who:'Together',d:'We set up label printing and check it with a sample label.'});}
-  else if(lf==='With our own carrier account')st.push({t:'Share your carrier account details',who:'You',d:`We’ll send a secure link for your ${list(d.own_carriers).join(', ')||'carrier'} account details.`});
-  else st.push({t:'Set up label printing',who:'Together',d:'We confirm how you’ll print labels for international orders.'});
+  const is3pl=d.fc_operator==='A 3PL',tpn=d.threepl_name||'your 3PL';
+  if(d.wms&&d.wms!=='Other')st.push({t:`Connect ${wmsName} to OpenBorder`,who:is3pl?'Your 3PL':'You',d:is3pl?`We send API keys to ${tpn}, and they connect ${wmsName} to OpenBorder. We check it together with a sample label.`:`We send you API keys to connect ${wmsName} to OpenBorder, then check it together with a sample label.`});
+  else st.push({t:'Learn to print labels in the OpenBorder portal',who:'You',d:`We’re not integrated with ${wmsName||'your WMS'} yet, so we send a short guide to printing labels in the portal, plus a walkthrough if you want one.`});
+  if(usesObUps(d))st.push({t:'Book first-mile pickups with OpenBorder’s UPS',who:'You',d:`We email a step-by-step guide and invite ${ops.length?ops.join(', '):'your 3PL or warehouse manager'} to the OpenBorder portal to book pickups of your consolidated boxes.`});
+  else if(d.consol_carrier)st.push({t:'Ship consolidated boxes to our consolidation center',who:'You',d:`We send you the consolidation center address and packing guide for ${d.consol_carrier_name||'your carrier'}.`});
   st.push({t:`Place a test order in ${tm}`,who:'Together',d:'We switch this market on first and check the order end to end.'});
   st.push({t:'Go live',who:'OpenBorder',d:`We switch on ${n?n+' market'+(n===1?'':'s'):'your markets'} and you start selling.`});
+  if(d.subs_intl_now==='Yes')st.push({t:'Trigger a rate request for your subscriptions',who:'You',d:'Once you’re live, trigger a rate request to our carrier app so tax and duties are collected on the next subscription renewal.'});
   return st;
 }
 function trackerHTML(done){
-  return `<ol class="trk">${nextSteps().map((x,i)=>{const state=!done?'todo':i===0?'done':i===1?'now':'todo';return `<li class="${state}"><span class="trk-dot">${state==='done'?'✓':i+1}</span><div><strong>${esc(x.t)}</strong> <span class="tag ${x.who==='You'?'tam':x.who==='OpenBorder'?'auto':'later'}">${esc(x.who)}</span>${state==='now'?' <span class="tag hold">In progress</span>':''}<small>${esc(x.d)}</small></div></li>`}).join('')}</ol>`;
+  return `<ol class="trk">${nextSteps().map((x,i)=>{const state=!done?'todo':i===0?'done':i===1?'now':'todo';return `<li class="${state}"><span class="trk-dot">${state==='done'?'✓':i+1}</span><div><strong>${esc(x.t)}</strong> <span class="tag ${x.who==='You'||x.who==='Your 3PL'?'tam':x.who==='OpenBorder'?'auto':'later'}">${esc(x.who)}</span>${state==='now'?' <span class="tag hold">In progress</span>':''}<small>${esc(x.d)}</small></div></li>`}).join('')}</ol>`;
 }
 function intakePrefill(){
   const d=S.data,mk=S.contacts.find(c=>c.role==='Marketing')||{};
@@ -1518,7 +1530,6 @@ function intakePrefill(){
     billing_name:d.billing_name,billing_email:d.billing_email,billing_phone:d.billing_phone,billing_address:[d.bill_address1,d.bill_city,d.bill_state,d.bill_postal,d.bill_country].filter(Boolean).join(', '),
     tax_id:d.tax_id_unsure==='Yes'?'Merchant doesn’t have one or isn’t sure':d.tax_id,tax_country:d.tax_country,tax_form:d.w9||d.w8||'',
     invoice_currency:d.invoice_currency==='Other'?d.invoice_currency_other:d.invoice_currency,
-    kickoff_questions:d.confirm_questions,
     competitors:d.live_intl==='Yes'&&d.current_provider?'Current provider: '+(d.current_provider==='Other'?d.current_provider_other||'Other':d.current_provider)+(d.switch_deadline?'. Must move off by '+d.switch_deadline+(d.switch_reason?' ('+d.switch_reason+')':''):''):'',
     go_live_date:d.switch_deadline||'',shipping_notes:[d.checkout_notes,d.dt_fee?'5% deferment fee: '+d.dt_fee:''].filter(Boolean).join('. '),billing_contact:d.billing_email};
   Object.keys(o).forEach(k=>{if(o[k]==null||o[k]==='')delete o[k]});
@@ -1553,14 +1564,13 @@ function onboardingEmail(){
     const fs=visFields(st.id).filter(f=>isUnsure(f)||String(d[f.id]||'').trim());
     const extra=[];
     if(st.id==='confirm'){const cf=visFields('confirm').filter(f=>f.type==='confirm'),miss=cf.filter(f=>d[f.id]!=='Yes');extra.push(`Acknowledged ${cf.length-miss.length} of ${cf.length}`)}
-    if(st.id==='team'&&S.contacts.length)S.contacts.filter(c=>c.name||c.email).forEach(c=>extra.push(`Contact: ${c.name}${c.email?' <'+c.email+'>':''}${c.phone?', '+c.phone:''}${c.role?' ('+c.role+')':''}`));
+    if(st.id==='team'&&S.contacts.length)S.contacts.filter(c=>c.name||c.email).forEach(c=>extra.push(`Contact: ${c.name}${c.email?' <'+c.email+'>':''}${c.phone?', '+c.phone:''}${c.role?' ('+c.role+')':''}${c.access&&c.access!==ACCESS[0]?', portal: '+c.access:''}`));
     if(st.id==='channel'&&d.channel)extra.unshift('Connects through: '+(d.channel==='Direct API (landed cost)'?'Custom site or API':d.channel));
     if(st.id==='markets'){if(S.existing.length)extra.push('Sells today in: '+S.existing.join(', '));if(S.markets.length)extra.push('Launch with OpenBorder: '+S.markets.map(c=>CNAME[c]).join(', '));if(d.test_market)extra.push('Test order first in: '+CNAME[d.test_market]);}
     if(st.id==='routing'&&S.markets.length)S.markets.forEach(c=>{const r=routeInfo(c);extra.push(`Routing: ${CNAME[c]} → ${r?r.name:'no location'}`)});
     if(st.id==='routing'&&S.locs.length)S.locs.forEach(l=>extra.push(`Other location: ${l.name}, ${[l.address1,l.city,l.state,l.postal,l.country].filter(Boolean).join(', ')}`));
     if(st.id==='shipping')(S.z2||[]).forEach(z=>extra.push(`Zone "${z.name}": ${z.countries.map(c=>CNAME[c]).join(', ')||'no countries'} · ${zoneSummary(z)}`));
     if(st.id==='shipping'&&S.collections.length)S.collections.forEach(c=>extra.push(`Collection "${c.name}": ${c.products.length} products`));
-    if(st.id==='fc'&&S.users.length)S.users.forEach(u=>extra.push(`Invite: ${u.email} (${u.role})`));
     if(!fs.length&&!extra.length)return;
     L.push(st.t.toUpperCase());
     extra.forEach(x=>L.push('- '+x));
@@ -1689,7 +1699,7 @@ document.addEventListener('click',e=>{
   switch(t.id){
     case 'reset':S=blank();S.started=false;applyDefaults();Object.keys(FILES).forEach(k=>delete FILES[k]);DOCTEXT.msa='';DOCTEXT.ratecard='';save();render();toast('Onboarding reset');break;
     case 'start':S.started=true;save();render();window.scrollTo({top:0});break;
-    case 'addct':S.contacts.push({name:'',email:'',phone:'',role:''});save();render();break;
+    case 'addct':S.contacts.push({name:'',email:'',phone:'',role:'',access:ACCESS[0]});save();render();break;
     case 'addsvc':S.services.push({id:uid(),name:'',carrier:'',sla:'',overrides:[]});save();render();break;
     case 'z2add':{const left=S.markets.filter(c=>!zoneOf(c));S.z2.push(newZ2('Zone '+(S.z2.length+1),left));S.z2i=S.z2.length-1;save();render();break}
     case 'z2addrate':z2().ownRates.push(newRate());save();render();break;
@@ -1738,7 +1748,7 @@ document.addEventListener('change',async e=>{
     if(!/\.(pdf|png|jpe?g)$/i.test(f.name)){toast('Use a PDF, PNG or JPG file');t.value='';return}
     const b64=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]);r.onerror=no;r.readAsDataURL(f)});
     FILES[d.file]={name:f.name,type:f.type||'application/octet-stream',b64};S.data[d.file]=f.name;save();render();return}
-  if(d.ct!==undefined&&t.tagName==='SELECT'){S.contacts[+d.ct].role=t.value;save();render();return}
+  if(d.ct!==undefined&&t.tagName==='SELECT'){const c=S.contacts[+d.ct];c[d.k||'role']=t.value;if(d.k==='role'&&t.value==='Operations'&&(!c.access||c.access===ACCESS[0]))c.access=ACCESS[1];save();render();return}
   if(d.svcf&&t.tagName==='SELECT'){findSvc(d.svcf)[d.k]=t.value;save();render();return}
   if(t.id==='zaddc'&&t.value){const z=z2();if(t.value==='__all'){const others=new Set(S.z2.filter(x=>x!==z).flatMap(x=>x.countries));z.countries.push(...S.markets.filter(c=>!z.countries.includes(c)&&!others.has(c)))}else z.countries.push(t.value);save();render();return}
   if(d.zchk){z2()[d.zchk]=t.checked;save();render();return}
