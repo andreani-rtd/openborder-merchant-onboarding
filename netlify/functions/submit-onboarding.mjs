@@ -19,7 +19,16 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const json = (status, data) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 
+const NEEDS = {
+  "ops-bot": ["BOT_SMTP_USER", "BOT_SMTP_PASSWORD"],
+  "tam-doc": ["GOOGLE_SERVICE_ACCOUNT_EMAIL", "GOOGLE_PRIVATE_KEY", "ONBOARDING_DRIVE_FOLDER_ID", "SLACK_WEBHOOK_URL"],
+};
+const missing = () => (NEEDS[MODE()] || []).filter((k) => !(process.env[k] || "").trim());
+
 export default async (req) => {
+  // Open /.netlify/functions/submit-onboarding in a browser to check the setup. Shows names only, never values.
+  if (req.method === "GET")
+    return json(200, { mode: MODE(), known_mode: !!NEEDS[MODE()], missing_settings: missing(), key_looks_ok: MODE() !== "tam-doc" || /BEGIN PRIVATE KEY/.test((process.env.GOOGLE_PRIVATE_KEY || "").replace(/\\n/g, "\n")) });
   if (req.method !== "POST") return json(405, { error: "Method not allowed" });
 
   const raw = await req.text();
@@ -60,7 +69,7 @@ export default async (req) => {
 async function toOperations({ subject, body, payload, uploads }) {
   const user = process.env.BOT_SMTP_USER;
   const pass = process.env.BOT_SMTP_PASSWORD;
-  if (!user || !pass) return json(500, { error: "Sending isn’t set up yet" });
+  if (!user || !pass) return json(500, { error: `Sending isn’t set up yet (missing ${missing().join(", ")})` });
 
   // Reply-To: the merchant's main contact, or the first contact with an email.
   const contacts = Array.isArray(payload.merchant_contacts) ? payload.merchant_contacts : [];
@@ -99,7 +108,7 @@ async function toDocAndSlack({ subject, body, payload, uploads, company }) {
   const saKey = (process.env.GOOGLE_PRIVATE_KEY || "").replace(/\\n/g, "\n");
   const folder = process.env.ONBOARDING_DRIVE_FOLDER_ID;
   const domain = process.env.SHARE_DOMAIN || "openborder.com";
-  if (!saEmail || !saKey || !folder) return json(500, { error: "Sending isn’t set up yet" });
+  if (!saEmail || !saKey || !folder) return json(500, { error: `Sending isn’t set up yet (missing ${missing().join(", ")})` });
 
   let doc;
   try {
