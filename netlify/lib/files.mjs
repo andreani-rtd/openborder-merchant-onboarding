@@ -6,12 +6,24 @@ export const FILE_MAX_BYTES = 4 * 1024 * 1024;
 const MAX_NAME = 100;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
-const TYPES = {
+// Null-prototype maps read with Object.hasOwn, so names like "w9.constructor" or "w9.__proto__" find nothing.
+const dict = (o) => Object.assign(Object.create(null), o);
+const TYPES = dict({
   pdf: { mime: "application/pdf", magic: Buffer.from("%PDF-", "latin1") },
   png: { mime: "image/png", magic: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) },
   jpeg: { mime: "image/jpeg", magic: Buffer.from([0xff, 0xd8, 0xff]) },
+});
+const EXT = dict({ pdf: "pdf", png: "png", jpg: "jpeg", jpeg: "jpeg" });
+export const TAX_FORM_FIELDS = Object.keys(TAX_FORMS);
+
+const fileExtension = (filename) => {
+  const dot = filename.lastIndexOf(".");
+  return dot > 0 ? filename.slice(dot + 1) : "";
 };
-const EXT = { pdf: "pdf", png: "png", jpg: "jpeg", jpeg: "jpeg" };
+const kindOf = (filename) => {
+  const ext = fileExtension(filename);
+  return Object.hasOwn(EXT, ext) ? EXT[ext] : null;
+};
 
 const fail = (status, error) => ({ ok: false, status, error });
 
@@ -31,12 +43,14 @@ export function validateTaxForms(files) {
   const forms = [];
   const seen = new Set();
   for (const f of files) {
-    if (!f || typeof f !== "object") return fail(400, "Invalid tax form");
-    if (!Object.hasOwn(TAX_FORMS, f.field) || seen.has(f.field)) return fail(400, "Invalid tax form");
+    if (!f || typeof f !== "object" || Array.isArray(f)) return fail(400, "Invalid tax form");
+    // A non-string field (say ["w9"]) would pass hasOwn by string coercion yet dodge the Set check.
+    if (typeof f.field !== "string" || !TAX_FORM_FIELDS.includes(f.field) || seen.has(f.field)) return fail(400, "Invalid tax form");
     seen.add(f.field);
+    if (typeof f.filename !== "string") return fail(400, "Tax forms must be PDF, PNG or JPG");
     const filename = safeFilename(f.filename);
-    const kind = EXT[filename.split(".").pop()];
-    if (!kind || !filename.includes(".")) return fail(400, "Tax forms must be PDF, PNG or JPG");
+    const kind = kindOf(filename);
+    if (!kind) return fail(400, "Tax forms must be PDF, PNG or JPG");
     const b64 = f.base64;
     if (typeof b64 !== "string" || b64.length % 4 !== 0 || !B64_RE.test(b64)) return fail(400, "The tax form couldn’t be read. Attach it again");
     if (b64.length > Math.ceil(FILE_MAX_BYTES / 3) * 4) return fail(413, "Tax forms must be 4 MB or smaller");

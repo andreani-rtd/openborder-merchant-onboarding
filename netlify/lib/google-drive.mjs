@@ -9,9 +9,20 @@ export const GOOGLE_ENDPOINTS = {
 // files inherit access from the Shared drive folder they're uploaded into.
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 
-export const driveName = (s) => cleanLine(s).replace(/[\\/]+/g, "-").slice(0, 200);
+export const DRIVE_NAME_MAX = 200;
+export const TOKEN_TIMEOUT_MS = 10_000;
+export const UPLOAD_TIMEOUT_MS = 20_000;
+const clean = (s) => cleanLine(s).replace(/[\\/]+/g, "-");
+// The prefix is cut, never the filename, so "Brand - W-9 - w9.pdf" keeps its ".pdf" however long the brand is.
+export const driveName = (prefix, filename) => {
+  if (!filename) return clean(prefix).slice(0, DRIVE_NAME_MAX);
+  const tail = ` - ${clean(filename)}`.slice(-DRIVE_NAME_MAX);
+  return clean(prefix).slice(0, DRIVE_NAME_MAX - tail.length).trimEnd() + tail;
+};
+// Each request has its own timeout, and the caller's signal caps the whole delivery.
+const timeout = (ms, signal) => (signal ? AbortSignal.any([AbortSignal.timeout(ms), signal]) : AbortSignal.timeout(ms));
 
-export async function googleAccessToken({ email, key, fetch, endpoints = GOOGLE_ENDPOINTS, now = Date.now }) {
+export async function googleAccessToken({ email, key, fetch, endpoints = GOOGLE_ENDPOINTS, now = Date.now, signal }) {
   const iat = Math.floor(now() / 1000);
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
   const unsigned = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ iss: email, scope: DRIVE_SCOPE, aud: GOOGLE_ENDPOINTS.token, iat, exp: iat + 3600 })}`;
@@ -20,7 +31,7 @@ export async function googleAccessToken({ email, key, fetch, endpoints = GOOGLE_
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${sig}` }),
-    signal: AbortSignal.timeout(10_000),
+    signal: timeout(TOKEN_TIMEOUT_MS, signal),
   });
   const out = await r.json().catch(() => ({}));
   if (!r.ok || !out.access_token) throw new Error(`Google auth failed (${r.status})`);
@@ -28,15 +39,15 @@ export async function googleAccessToken({ email, key, fetch, endpoints = GOOGLE_
 }
 
 // A Google Docs mimeType in the metadata converts uploaded HTML into a real Doc.
-export async function driveUpload({ token, fetch, endpoints = GOOGLE_ENDPOINTS, name, parent, mimeType, content, contentType }) {
+export async function driveUpload({ token, fetch, endpoints = GOOGLE_ENDPOINTS, name, filename, parent, mimeType, content, contentType, signal }) {
   const boundary = "ob" + crypto.randomBytes(12).toString("hex");
-  const meta = { name: driveName(name), parents: [parent], ...(mimeType ? { mimeType } : {}) };
+  const meta = { name: driveName(name, filename), parents: [parent], ...(mimeType ? { mimeType } : {}) };
   const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: ${contentType}\r\n\r\n`;
   const r = await fetch(endpoints.upload, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}` },
     body: Buffer.concat([Buffer.from(head), Buffer.isBuffer(content) ? content : Buffer.from(content), Buffer.from(`\r\n--${boundary}--`)]),
-    signal: AbortSignal.timeout(20_000),
+    signal: timeout(UPLOAD_TIMEOUT_MS, signal),
   });
   const out = await r.json().catch(() => ({}));
   if (!r.ok || !out.id) throw new Error(`Drive upload failed (${r.status})`);

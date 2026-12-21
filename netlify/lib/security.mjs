@@ -13,16 +13,18 @@ export function isJsonContentType(req) {
   return /^application\/json\s*(;\s*charset=utf-8\s*)?$/.test(ct);
 }
 
-// Same-origin only. Browsers always send Origin on a POST from fetch; Sec-Fetch-Site, when present,
-// must say the request came from this site's own pages.
+// Browsers always send Origin on a POST from fetch. For this site's own origin, Sec-Fetch-Site (when present)
+// must say same-origin. An origin listed in ALLOWED_ORIGINS is a deliberate cross-site caller, so the browser
+// labels it same-site or cross-site; that's accepted for listed origins only.
 export function isSameOrigin(req, extraOrigins = []) {
   const origin = req.headers.get("origin");
   if (!origin) return false;
   let self;
   try { self = new URL(req.url).origin; } catch { return false; }
-  if (origin !== self && !extraOrigins.includes(origin)) return false;
   const site = req.headers.get("sec-fetch-site");
-  return !site || site === "same-origin";
+  if (origin === self) return !site || site === "same-origin";
+  if (!extraOrigins.includes(origin)) return false;
+  return !site || ["same-origin", "same-site", "cross-site"].includes(site);
 }
 
 export function clientIp(req, context = {}) {

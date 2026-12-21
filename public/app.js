@@ -2,7 +2,7 @@ import {
   COUNTRIES, REGION_ORDER, LIMITS, PLATFORMS, SHOPIFY_PLANS, BIGCOMMERCE_PLANS, API_PLATFORMS, API_SCOPES, YES_NO_NS, FREQUENCY,
   INDUSTRIES, CONTAINS, CONTAINS_EXCLUSIVE, ROLES, PORTAL_ACCESS, FULFILLMENT_MODELS, WMS_OPTIONS, DAILY_VOLUME, FIRST_MILE,
   CURRENT_PROVIDERS, CHECKOUT_COSTS, DEFERMENT, CURRENCIES, INVOICE_CURRENCIES, ORDER_TYPES, ADJUSTMENT_TYPES, COLLECTION_ACTIONS,
-  CONDITION_TYPES, COMPARISONS, WEIGHT_UNITS, TAX_FORMS, country, countryName, isCountryCode, isTaxInclusive, isEU, isEmail,
+  CONDITION_TYPES, COMPARISONS, WEIGHT_UNITS, TAX_FORMS, ACKNOWLEDGEMENTS, countryName, isCountryCode, isTaxInclusive, isEmail,
   validatePayload,
 } from "./schema.js";
 
@@ -14,7 +14,19 @@ const pairs = (o) => (Array.isArray(o) ? o.map((v) => ({ v, l: v })) : Object.en
 const numOk = (v, min, max) => v !== "" && v != null && Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max;
 const toNum = (v) => (v === "" || v == null ? null : Number.isFinite(Number(v)) ? Number(v) : v);
 const lines = (v) => String(v || "").split(/\s*[\n,]\s*/).map((s) => s.trim()).filter(Boolean);
-const CODE_BY_NAME = Object.fromEntries(COUNTRIES.map((x) => [x.n, x.c]));
+function skuListError(v) {
+  const n = LIMITS.skuExclusionChars.toLocaleString("en-US");
+  if (String(v).length > LIMITS.skuExclusionChars) return `Keep this list under ${n} characters. Send the rest to your onboarding team as a file.`;
+  const skus = lines(v);
+  if (new Set(skus).size > LIMITS.skuExclusions) return `List up to ${LIMITS.skuExclusions.toLocaleString("en-US")} SKUs. Send the rest to your onboarding team as a file.`;
+  const long = skus.find((s) => s.length > LIMITS.sku);
+  if (long) return `Each SKU can be up to ${LIMITS.sku} characters. Check “${long.slice(0, 30)}…”.`;
+  return "";
+}
+// Maps, and hasOwn on plain objects, so draft values like "constructor" or "__proto__" never hit Object.prototype.
+const CODE_BY_NAME = new Map(COUNTRIES.map((x) => [x.n, x.c]));
+const codeByName = (n) => (typeof n === "string" && CODE_BY_NAME.get(n)) || "";
+const own = (map, k) => (typeof k === "string" && Object.hasOwn(map, k) ? map[k] : undefined);
 const LAUNCHABLE = COUNTRIES.filter((x) => x.c !== "US");
 const NS = "Not sure";
 const ARROW = '<svg class="arrow" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h12M10 4l5 5-5 5"/></svg>';
@@ -169,7 +181,8 @@ const F = {
   products: [
     { id: "made_in", l: "Where are most of your products made?", type: "country", extra: ["Several countries", NS], req: 1 },
     { id: "contains", l: "Do any of your products contain these?", type: "checks", o: CONTAINS, req: 1, full: 1, hint: "Pick all that apply." },
-    { id: "no_intl_products", l: "List SKU IDs that you don’t want to offer internationally", type: "textarea", full: 1, ph: "One SKU ID per line. Leave blank if none." },
+    { id: "no_intl_products", l: "List SKU IDs that you don’t want to offer internationally", type: "textarea", full: 1, ph: "One SKU ID per line. Leave blank if none.",
+      max: LIMITS.skuExclusionChars, softMax: 1, check: skuListError },
     { id: "wholesale", l: "Do you ship wholesale orders abroad?", type: "seg", o: FREQUENCY, req: 1, full: 1, hint: "Wholesale or B2B means bulk orders to other businesses, such as shops or distributors." },
     { id: "wholesale_note", type: "note", tone: "warn", if: (d) => ["Rarely", "Yes"].includes(d.wholesale), l: "OpenBorder doesn’t support B2B. Wholesale and B2B orders can’t be shipped internationally with OpenBorder, so keep those on your current shipping setup." },
     { id: "wholesale_share", l: "Share of revenue from wholesale or B2B (%)", type: "number", min: 0, max: 100, full: 1, if: (d) => ["Rarely", "Yes"].includes(d.wholesale), hint: "A rough guess is fine." },
@@ -191,17 +204,11 @@ const F = {
     { id: "bill_addr_same", l: "Same as our business address", type: "check" },
     ...addr("bill_", (d) => d.bill_addr_same !== "Yes"),
   ],
-  confirm: [
-    { id: "c1", type: "confirm", req: 1, if: shop, l: "We’ll approve OpenBorder’s Shopify collaborator request with full access: Products, Orders, Shipping and delivery, Taxes and duties, Checkout, Markets, Domains, Apps and Locations.", hint: "This lets our team set up international checkout and shipping in your store." },
-    { id: "c2", type: "confirm", req: 1, l: "Setup takes about 2 to 3 weeks, including a 2 to 3 day test order. There are no Friday launches." },
-    { id: "c3", type: "confirm", req: 1, l: "Only international orders change. Domestic checkout stays the same." },
-    { id: "c4", type: "confirm", req: 1, if: (d) => shop(d) && ["Grow", "Advanced"].includes(d.shopify_plan), l: "On Shopify Grow and Advanced plans, duties and taxes are calculated on the price before discount codes.", hint: "So a discount code lowers the product price, but not the duties and taxes." },
-    { id: "c5", type: "confirm", req: 1, if: (d, s) => !s.markets.length || s.markets.some(isTaxInclusive), l: "VAT will be built into product prices for the UK, EU and Australia.", hint: "VAT is the sales tax in those countries. Shoppers there expect prices that already include it." },
-    { id: "c6", type: "confirm", req: 1, if: shop, l: "Replacement and influencer orders must be created in Shopify as draft orders." },
-    { id: "c7", type: "confirm", req: 1, l: "OpenBorder will send a seller-of-record clause to add to our Terms and Conditions.", hint: "A short paragraph for your store’s terms that explains OpenBorder’s role in international orders." },
-    { id: "c8", type: "confirm", req: 1, if: (d, s) => !s.markets.length || s.markets.some(isEU), l: "EU customers need a withdrawal button and an EU returns policy on our storefront.", hint: "EU shoppers have a legal right to cancel online orders, and your store needs a clear way for them to do it." },
-    { id: "c9", type: "confirm", req: 1, l: "Only direct-to-consumer orders are supported, not wholesale." },
-  ],
+  // The server requires exactly these, with this text, so both sides read them from the shared schema.
+  confirm: ACKNOWLEDGEMENTS.map((a) => ({
+    id: a.id, type: "confirm", req: 1, l: a.text, hint: a.hint,
+    if: a.when && ((d, s) => a.when({ platform: d.channel || null, shopify_plan: shop(d) ? d.shopify_plan : null, launch: s.markets })),
+  })),
   review: [],
 };
 const CHECKOUT = [
@@ -234,7 +241,7 @@ const FILES = {};
 // Drafts come from localStorage, which anyone with the device (or a crafted link to a cloned site) could
 // edit. Rebuild the state from known keys and types only; rendering escapes everything as well.
 const str = (v, max = LIMITS.longText) => (typeof v === "string" ? v.slice(0, max) : typeof v === "number" ? String(v) : "");
-const codes = (a) => [...new Set((Array.isArray(a) ? a : []).map((c) => (isCountryCode(c) ? c : CODE_BY_NAME[c])).filter((c) => c && c !== "US"))];
+const codes = (a) => [...new Set((Array.isArray(a) ? a : []).map((c) => (isCountryCode(c) ? c : codeByName(c))).filter((c) => c && c !== "US"))];
 const oneOfV = (v, opts, d) => (opts.includes(v) ? v : d);
 function sanitize(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
@@ -248,7 +255,8 @@ function sanitize(raw) {
     const v = d[f.id];
     if (f.type === "checks") { if (Array.isArray(v)) s.data[f.id] = v.filter((x) => typeof x === "string").slice(0, 20); }
     else if (f.type === "custom" && f.o) { if (Object.hasOwn(f.o, v)) s.data[f.id] = v; }
-    else if (v != null && v !== "") s.data[f.id] = str(v);
+    // Over-long soft-limit values are kept (with headroom) so the form can show the error rather than cut them.
+    else if (v != null && v !== "") s.data[f.id] = str(v, f.softMax ? f.max * 2 : Math.max(f.max || 0, LIMITS.longText));
     if (f.unsure && d[`${f.id}_unsure`] === "Yes") s.data[`${f.id}_unsure`] = "Yes";
   }
   // File bytes live only in memory. After a reload, remember which files were dropped so the form can
@@ -268,7 +276,7 @@ function sanitize(raw) {
   s.routing = { mode: o.routing?.mode === "specific" ? "specific" : "rest", markets: codes(o.routing?.markets) };
   s.locs = (Array.isArray(o.locs) ? o.locs : []).slice(0, LIMITS.locations - 1).map((l) => ({
     name: str(l?.name, 300), address1: str(l?.address1, 300), city: str(l?.city, 300), state: str(l?.state, 300), postal: str(l?.postal, 40),
-    country: isCountryCode(l?.country) ? l.country : CODE_BY_NAME[l?.country] || "", wms: oneOfV(l?.wms, WMS_OPTIONS, ""), markets: codes(l?.markets),
+    country: isCountryCode(l?.country) ? l.country : codeByName(l?.country), wms: oneOfV(l?.wms, WMS_OPTIONS, ""), markets: codes(l?.markets),
   }));
   s.collections = (Array.isArray(o.collections) ? o.collections : []).slice(0, LIMITS.collections).map((c) => ({
     id: str(c?.id, 20) || uid(), name: str(c?.name, 300), skus: (Array.isArray(c?.skus) ? c.skus : []).map((x) => str(x, LIMITS.sku)).filter(Boolean).slice(0, LIMITS.skus),
@@ -302,12 +310,12 @@ function sanitize(raw) {
 // Answers saved by the previous version of this form used labels instead of keys.
 function migrateLegacy(o) {
   const d = { ...(o.data || {}) };
-  const map = (k, m) => { if (d[k] in m) d[k] = m[d[k]]; };
+  const map = (k, m) => { if (own(m, d[k]) !== undefined) d[k] = m[d[k]]; };
   map("channel", { Shopify: "shopify", BigCommerce: "bigcommerce", "Direct API (landed cost)": "direct_api" });
   map("fc_operator", Object.fromEntries(Object.entries(FULFILLMENT_MODELS).map(([k, v]) => [v, k])));
   map("consol_carrier", Object.fromEntries(Object.entries(FIRST_MILE).map(([k, v]) => [v, k])));
   map("dt_fee", Object.fromEntries(Object.entries(DEFERMENT).map(([k, v]) => [v, k])));
-  for (const k of ["hq_country", "fc_country", "bill_country", "tax_country", "made_in"]) if (CODE_BY_NAME[d[k]]) d[k] = CODE_BY_NAME[d[k]];
+  for (const k of ["hq_country", "fc_country", "bill_country", "tax_country", "made_in"]) if (codeByName(d[k])) d[k] = codeByName(d[k]);
   for (const k of ["customer_pays", "contains", "api_scope"]) if (typeof d[k] === "string") d[k] = d[k].split(", ").filter(Boolean);
   const cart = { otp: "one_time", sub: "subscription", mixed: "mixed" };
   const zones = (o.z2 || []).map((z) => ({
@@ -363,6 +371,7 @@ function fieldError(f, d) {
   if (f.type === "email" && !isEmail(String(v).trim())) return "Enter a valid email address, like name@company.com.";
   if (f.type === "number" && !numOk(v, f.min ?? 0, f.max ?? 1e9)) return `Enter a number from ${f.min ?? 0} to ${f.max ?? 1e9}.`;
   if (f.pattern && !f.pattern.test(String(v).trim())) return f.patternMsg || "Check this value.";
+  if (f.check) { const m = f.check(v); if (m) return m; }
   if (typeof v === "string" && v.length > (f.max || (f.type === "textarea" ? LIMITS.longText : LIMITS.text))) return "That’s too long.";
   if (["select", "seg"].includes(f.type) && !optsOf(f, d).some((o) => o.v === v)) return "Pick one of the options.";
   if (f.type === "country" && !isCountryCode(v) && !(f.extra || []).includes(v)) return "Pick a country.";
@@ -453,7 +462,9 @@ function normalize() {
   const collIds = new Set(S.collections.map((c) => c.id));
   S.zones.forEach((z) => {
     z.collRules = z.collRules.filter((r) => !r.coll || collIds.has(r.coll));
-    z.ownRates.forEach((r) => { r.conditions = r.conditions.filter((c) => c.type !== "Product collection" || !c.value || collIds.has(c.value)); });
+    // Dropping the condition would turn "only carts with this collection" into "every order", so the
+    // condition stays with no collection picked, which flags the rate until the merchant fixes it.
+    z.ownRates.forEach((r) => r.conditions.forEach((c) => { if (c.type === "Product collection" && c.value && !collIds.has(c.value)) c.value = ""; }));
   });
   const V = visibleAnswers();
   for (const k of FILE_FIELDS) if (!shownIn(FIELD[k], V.data)) { delete FILES[k]; S.lostFiles = S.lostFiles.filter((x) => x.field !== k); }
@@ -537,7 +548,7 @@ function buildPayload(V = visibleAnswers()) {
       address: yes("bill_addr_same") ? bizAddr : { line1: d.bill_address1, city: d.bill_city, state: d.bill_state, postal: d.bill_postal, country: d.bill_country },
       address_same_as_business: yes("bill_addr_same"),
     },
-    acknowledgements: F.confirm.filter((f) => shownIn(f, d)).map((f) => ({ id: f.id, text: lbl(f, d), accepted: d[f.id] === "Yes" })),
+    acknowledgements: F.confirm.filter((f) => shownIn(f, d)).map((f) => ({ id: f.id, accepted: d[f.id] === "Yes" })),
   };
 }
 const filesToSend = (V) => FILE_FIELDS.filter((k) => FILES[k] && shownIn(FIELD[k], V.data)).map((k) => ({ field: k, filename: FILES[k].name, base64: FILES[k].b64 }));
@@ -569,7 +580,7 @@ function fieldHTML(x, d) {
   if (x.type === "select") inp = `<select id="${id}" data-f="${x.id}" data-rr="1"><option value="">Select</option>${opts.map((o) => `<option value="${esc(o.v)}" ${o.v === v ? "selected" : ""}>${esc(o.l)}</option>`).join("")}</select>`;
   else if (x.type === "country") inp = `<select id="${id}" data-f="${x.id}" data-rr="1"><option value="">Select</option>${countryOptions(v, x.extra)}</select>`;
   else if (x.type === "file") inp = fileHTML(x, id);
-  else if (x.type === "textarea") inp = `<textarea id="${id}" data-f="${x.id}" maxlength="${max}" placeholder="${esc(x.ph || "")}">${esc(v)}</textarea>`;
+  else if (x.type === "textarea") inp = `<textarea id="${id}" data-f="${x.id}" ${x.softMax ? "" : `maxlength="${max}"`} placeholder="${esc(x.ph || "")}">${esc(v)}</textarea>`;
   else if (x.type === "seg") inp = `<div class="seg" role="group" aria-label="${esc(label)}">${opts.map((o) => `<button type="button" data-seg="${x.id}" data-v="${esc(o.v)}" aria-pressed="${o.v === v}">${esc(o.l)}</button>`).join("")}</div>`;
   else if (x.type === "checks") { const sel = Array.isArray(v) ? v : []; inp = `<div class="checks" role="group" aria-label="${esc(label)}">${opts.map((o) => `<button type="button" data-chk="${x.id}" data-v="${esc(o.v)}" aria-pressed="${sel.includes(o.v)}">${esc(o.l)}</button>`).join("")}</div>`; }
   else inp = `<input id="${id}" data-f="${x.id}" type="${x.type || "text"}" value="${un ? "" : esc(v)}" placeholder="${esc(x.ph || "")}" ${x.type === "number" ? `min="${x.min ?? 0}" max="${x.max ?? ""}" step="any" inputmode="decimal"` : `maxlength="${max}"`} ${un ? "disabled" : ""} ${x.type === "email" ? 'autocomplete="email"' : ""}>`;
@@ -603,7 +614,7 @@ function renderFields(fs, d) {
 /* ---------- multi-select dropdown ---------- */
 let modalSel = [], modalIdx = -1;
 const MS_DIRTY = new Set();
-let pendingRender = false, pointerDown = false;
+let pendingRender = false, pointerDown = false, restoringFocus = false;
 const MS = {
   existing: { get: () => S.existing, set: (a) => { S.existing = a; }, opts: () => LAUNCHABLE.map((x) => ({ v: x.c, label: x.n, group: x.r })) },
   launch: {
@@ -619,15 +630,15 @@ function msChips(key) {
 }
 function msHTML(key, ph) {
   const cfg = MS[key], sel = cfg.get(), opts = cfg.opts();
-  const optH = (x) => `<button type="button" role="option" data-msopt="${key}" data-v="${esc(x.v)}" data-n="${esc(x.label.toLowerCase())}" aria-selected="${sel.includes(x.v)}" ${x.disabled ? 'aria-disabled="true"' : ""}><span aria-hidden="true">${flag(x.v)}</span><span>${esc(x.label)}</span>${x.meta ? `<small>${esc(x.meta)}</small>` : ""}</button>`;
+  const optH = (x) => `<button type="button" role="option" tabindex="-1" data-msopt="${key}" data-v="${esc(x.v)}" data-n="${esc(x.label.toLowerCase())}" aria-selected="${sel.includes(x.v)}" ${x.disabled ? 'aria-disabled="true"' : ""}><span aria-hidden="true">${flag(x.v)}</span><span>${esc(x.label)}</span>${x.meta ? `<small>${esc(x.meta)}</small>` : ""}</button>`;
   const groups = [...new Set(opts.map((x) => x.group).filter(Boolean))];
-  const allRow = !groups.length && opts.filter((x) => !x.disabled).length > 1 ? `<div class="ms-g" data-g="*"><span>All available markets</span><button type="button" data-msgroup="${key}" data-g="*">Select all</button></div>` : "";
+  const allRow = !groups.length && opts.filter((x) => !x.disabled).length > 1 ? `<div class="ms-g" data-g="*"><span>All available markets</span><button type="button" tabindex="-1" data-msgroup="${key}" data-g="*">Select all</button></div>` : "";
   const body = groups.length
-    ? groups.map((g) => `<div class="ms-g" data-g="${esc(g)}"><span>${esc(g)}</span><button type="button" data-msgroup="${key}" data-g="${esc(g)}">Select all</button></div>${opts.filter((x) => x.group === g).map(optH).join("")}`).join("")
+    ? groups.map((g) => `<div class="ms-g" data-g="${esc(g)}"><span>${esc(g)}</span><button type="button" tabindex="-1" data-msgroup="${key}" data-g="${esc(g)}">Select all</button></div>${opts.filter((x) => x.group === g).map(optH).join("")}`).join("")
     : allRow + opts.map(optH).join("");
   return `<div class="ms" data-ms="${key}"><div class="ms-chips">${msChips(key)}</div>
-   <input class="ms-q" id="msq_${key}" data-msq="${key}" type="search" placeholder="${esc(ph)}" autocomplete="off" aria-expanded="false" aria-label="${esc(ph)}">
-   <div class="ms-list" data-mslist="${key}" role="listbox" aria-multiselectable="true" hidden>${body || '<p class="muted pad">No countries to pick from</p>'}</div></div>`;
+   <input class="ms-q" id="msq_${key}" data-msq="${key}" type="search" role="combobox" aria-controls="msl_${key}" aria-autocomplete="list" placeholder="${esc(ph)}" autocomplete="off" aria-expanded="false" aria-label="${esc(ph)}">
+   <div class="ms-list" id="msl_${key}" data-mslist="${key}" role="listbox" aria-multiselectable="true" aria-label="${esc(ph)}" hidden>${body || '<p class="muted pad">No countries to pick from</p>'}</div></div>`;
 }
 function msRefresh(key) {
   const box = document.querySelector(`[data-ms="${key}"]`);
@@ -656,7 +667,7 @@ function flushRender() {
   if (!pendingRender || pointerDown) return;
   pendingRender = false;
   const y = window.scrollY;
-  renderMain();
+  render();
   window.scrollTo(0, y);
 }
 function msFilter(key, q) {
@@ -806,6 +817,7 @@ P.shipping = (d) => {
   if (shop(d)) h += `<div class="note warn"><span class="ic">⏸️</span><div><b>Nothing changes in Shopify until go-live.</b> Zones and rates are staged and switched on at launch${S.existing.length && d.live_intl === "Yes" ? `, and your current setup in ${esc(S.existing.map(countryName).join(", "))} stays as it is` : ""}. <span class="tag hold">Held</span></div></div>`;
   if (d.channel === "direct_api") h += '<div class="note"><span class="ic">ℹ️</span><div>Your developer gets these rates back from our landed cost API.</div></div>';
   if (!S.markets.length) return h + `<div class="note warn"><span class="ic">⚠️</span><div>Pick launch markets on the <button type="button" class="linkbtn" data-go="${stepIndex("markets")}">Markets step</button> first.</div></div>`;
+  if (shippingNotice) h += `<div class="note warn" role="status"><span class="ic">⚠️</span><div>${esc(shippingNotice)}</div></div>`;
   h += `<div class="box flush-top"><div class="zones-head"><div><h4>Shipping zones</h4><p>Each zone covers a group of countries with their own rate. Add zones to charge different rates by region.</p></div>${S.zones.length < LIMITS.zones ? '<button type="button" class="btn sec sm" id="z2add">+ Add zone</button>' : ""}</div>
    <div class="z2-pills">${S.zones.map((x, i) => `<div class="z2-tab"><button type="button" class="z2-pill" data-zsel="${i}" aria-pressed="${i === S.zoneIdx}"><strong>${esc(x.name || `Zone ${i + 1}`)}</strong><small>${x.countries.length} ${x.countries.length === 1 ? "country" : "countries"} · ${esc(zoneSummary(x))}</small></button>${S.zones.length > 1 ? `<button type="button" class="z2-x" data-zdel="${i}" aria-label="Remove zone ${esc(x.name || i + 1)}">×</button>` : ""}</div>`).join("")}</div></div>`;
   const zoneOfC = (c) => S.zones.find((y) => y.countries.includes(c));
@@ -849,6 +861,25 @@ P.shipping = (d) => {
   if (S.collections.length < LIMITS.collections) h += '<button type="button" class="btn sec" id="addcoll">New collection</button>';
   return h;
 };
+
+let shippingNotice = "";
+function deleteCollection(id) {
+  const c = S.collections.find((x) => x.id === id);
+  if (!c) return;
+  const zn = (z, i) => z.name || `Zone ${i + 1}`;
+  const rates = [], rules = [];
+  S.zones.forEach((z, zi) => {
+    z.ownRates.forEach((r, ri) => { if (r.conditions.some((x) => x.type === "Product collection" && x.value === id)) rates.push(`rate ${ri + 1} in ${zn(z, zi)}`); });
+    if (z.collRules.some((r) => r.coll === id)) rules.push(zn(z, zi));
+  });
+  S.collections = S.collections.filter((x) => x.id !== id);
+  const parts = [`Removed the “${c.name}” collection.`];
+  if (rates.length) parts.push(`It was a condition on ${rates.join(", ")}. Pick another collection for ${rates.length === 1 ? "that rate" : "those rates"}, or remove the condition so the rate applies to every order.`);
+  if (rules.length) parts.push(`Its collection rates in ${rules.join(", ")} were removed.`);
+  shippingNotice = parts.join(" ");
+  save();
+  render();
+}
 
 function collModal(c) {
   modal({
@@ -926,7 +957,7 @@ P.review = (d, V) => {
     ["Current provider", d.current_provider === "Other" ? d.current_provider_other : d.current_provider, d.live_intl !== "Yes"],
     ["Must switch by", d.switch_deadline ? d.switch_deadline + (d.switch_reason ? ` (${d.switch_reason})` : "") : "", OPTIONAL],
     ["Launch with OpenBorder", S.markets.map(countryName).join(", ")], ["Test first in", countryName(d.test_market)],
-    ["Customers pay", (d.customer_pays || []).join(", ")], ["5% deferment fee", DEFERMENT[d.dt_fee]],
+    ["Customers pay", (d.customer_pays || []).join(", ")], ["5% deferment fee", own(DEFERMENT, d.dt_fee)],
     ["Shipping zones", S.zones.map((z) => `${z.name || "Unnamed"} (${z.countries.length})`).join(", ")],
     ["Made in", isCountryCode(d.made_in) ? countryName(d.made_in) : d.made_in], ["Products contain", (d.contains || []).join(", ")], ["Wholesale abroad", d.wholesale],
     ["Tax ID", d.tax_id_unsure === "Yes" ? "Not sure yet" : d.tax_id],
@@ -1012,7 +1043,10 @@ function renderMain() {
       : `<button type="button" class="btn" data-go="${S.step + 1}">Next ${ARROW}</button>`}</div>`;
     el.innerHTML = h;
   }
-  if (active) document.getElementById(active)?.focus({ preventScroll: true });
+  if (active) {
+    restoringFocus = true;
+    try { document.getElementById(active)?.focus({ preventScroll: true }); } finally { restoringFocus = false; }
+  }
 }
 function render() { renderSide(); renderMain(); }
 
@@ -1024,11 +1058,22 @@ function modal({ html, onSave, saveLabel = "Save", cancelLabel = "Cancel" }) {
   bg.className = "modal-bg";
   bg.innerHTML = `<div class="card modal" role="dialog" aria-modal="true">${html}<div class="actions"><button type="button" class="btn sec" data-mclose="1">${esc(cancelLabel)}</button><button type="button" class="btn" data-msave="1">${esc(saveLabel)}</button></div></div>`;
   document.body.appendChild(bg);
+  // A click's target is the nearest common ancestor of where the press started and ended, so a press that
+  // starts inside the dialog and ends on the backdrop reports the backdrop. Only a press that both started
+  // and ended on the backdrop closes the modal.
+  let pressedBg = false;
+  bg.addEventListener("pointerdown", (e) => { pressedBg = e.target === bg; });
   bg.addEventListener("click", (e) => {
-    if (e.target === bg || e.target.closest("[data-mclose]")) { closeModal(); return; }
+    const onBg = e.target === bg && pressedBg;
+    pressedBg = false;
+    if (e.target === bg) { if (onBg) closeModal(); return; }
+    if (e.target.closest("[data-mclose]")) { closeModal(); return; }
     if (e.target.closest("[data-msave]") && onSave(bg) !== false) { closeModal(); save(); render(); }
   });
-  bg.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.target.dataset?.msq) closeModal(); });
+  bg.addEventListener("keydown", (e) => {
+    const ms = e.target.closest?.("[data-ms]");
+    if (e.key === "Escape" && !(ms && !ms.querySelector(".ms-list").hidden)) closeModal();
+  });
   bg.querySelector("input,select,textarea,button")?.focus();
   return bg;
 }
@@ -1059,13 +1104,14 @@ function resetModal() {
 }
 
 /* ---------- files ---------- */
-const MAGIC = { pdf: [0x25, 0x50, 0x44, 0x46, 0x2d], png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], jpg: [0xff, 0xd8, 0xff], jpeg: [0xff, 0xd8, 0xff] };
+const MAGIC = Object.assign(Object.create(null), { pdf: [0x25, 0x50, 0x44, 0x46, 0x2d], png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], jpg: [0xff, 0xd8, 0xff], jpeg: [0xff, 0xd8, 0xff] });
 async function attachFile(field, input) {
   const f = input.files[0];
   if (!f) return;
-  const ext = (f.name.split(".").pop() || "").toLowerCase();
+  const dot = f.name.lastIndexOf(".");
+  const ext = dot > 0 ? f.name.slice(dot + 1).toLowerCase() : "";
   const fail = (t) => { input.value = ""; showError(field, t); };
-  if (!MAGIC[ext]) return fail("Use a PDF, PNG or JPG file.");
+  if (!Object.hasOwn(MAGIC, ext)) return fail("Use a PDF, PNG or JPG file.");
   if (!f.size) return fail("That file is empty.");
   if (f.size > FILE_MAX) return fail("That file is over 4 MB. Try a smaller scan, or send it later.");
   const others = Object.entries(FILES).filter(([k]) => k !== field).reduce((n, [, x]) => n + x.size, 0);
@@ -1085,35 +1131,69 @@ function showError(field, t) {
 }
 
 /* ---------- events ---------- */
+// Open lists close only after the press is released. Collapsing a list moves everything below it (in a modal,
+// the Save button too), so closing it on press would make the release, and the click, land somewhere else.
+let pressBox = null;
 document.addEventListener("pointerdown", (e) => {
   pointerDown = true;
-  const box = e.target.closest?.("[data-ms]");
-  document.querySelectorAll("[data-ms]").forEach((b) => { if (b !== box && !b.querySelector(".ms-list").hidden) msClose(b.dataset.ms); });
+  pressBox = e.target.closest?.("[data-ms]") || null;
 }, true);
-const pointerEnd = () => { pointerDown = false; setTimeout(flushRender, 0); };
+const pointerEnd = () => {
+  pointerDown = false;
+  const keep = pressBox;
+  pressBox = null;
+  setTimeout(() => { msCloseAllExcept(keep); flushRender(); }, 0);
+};
 document.addEventListener("pointerup", pointerEnd, true);
 document.addEventListener("pointercancel", pointerEnd, true);
+function msCloseAllExcept(box) {
+  document.querySelectorAll("[data-ms]").forEach((b) => { if (b !== box && b.isConnected && !b.querySelector(".ms-list").hidden) msClose(b.dataset.ms); });
+}
+function msActivate(el) {
+  if (el.dataset.msopt) { if (el.getAttribute("aria-disabled") !== "true") msToggle(el.dataset.msopt, el.dataset.v); return; }
+  const key = el.dataset.msgroup, cfg = MS[key];
+  const vs = cfg.opts().filter((x) => (el.dataset.g === "*" || x.group === el.dataset.g) && !x.disabled).map((x) => x.v), cur = cfg.get();
+  cfg.set(vs.every((v) => cur.includes(v)) ? cur.filter((v) => !vs.includes(v)) : [...new Set([...cur, ...vs])]);
+  msRefresh(key);
+}
 document.addEventListener("mousedown", (e) => {
-  const o = e.target.closest("[data-msopt]");
-  if (o) { e.preventDefault(); if (o.getAttribute("aria-disabled") !== "true") msToggle(o.dataset.msopt, o.dataset.v); return; }
-  const g = e.target.closest("[data-msgroup]");
-  if (g) {
+  const el = e.target.closest("[data-msopt],[data-msgroup]");
+  if (el) { e.preventDefault(); msActivate(el); }
+});
+// Focus put back after a re-render isn't the user arriving at the field, so it doesn't reopen a list.
+document.addEventListener("focusin", (e) => { if (e.target.dataset?.msq && !restoringFocus) msOpen(e.target.dataset.msq, true); });
+// Keyboard: arrows move between the search box and the visible options, Enter or Space toggles the
+// focused option, and Escape closes the list and returns to the search box.
+document.addEventListener("keydown", (e) => {
+  const box = e.target.closest?.("[data-ms]");
+  if (!box) return;
+  const key = box.dataset.ms, q = box.querySelector(".ms-q");
+  if (e.key === "Escape") {
+    q.focus();
+    msClose(key);
+    flushRender();
+    return;
+  }
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
-    const key = g.dataset.msgroup, cfg = MS[key];
-    const vs = cfg.opts().filter((x) => (g.dataset.g === "*" || x.group === g.dataset.g) && !x.disabled).map((x) => x.v), cur = cfg.get();
-    cfg.set(vs.every((v) => cur.includes(v)) ? cur.filter((v) => !vs.includes(v)) : [...new Set([...cur, ...vs])]);
-    msRefresh(key);
+    msOpen(key, true);
+    const items = [...box.querySelectorAll(".ms-list button")].filter((b) => !b.hidden && !b.closest(".ms-g[hidden]"));
+    const i = items.indexOf(document.activeElement);
+    const n = e.key === "ArrowDown" ? Math.min(i + 1, items.length - 1) : i - 1;
+    if (n < 0) q.focus(); else items[n].focus();
+    return;
+  }
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-msopt],[data-msgroup]")) {
+    e.preventDefault();
+    msActivate(e.target);
   }
 });
-document.addEventListener("focusin", (e) => { if (e.target.dataset?.msq) msOpen(e.target.dataset.msq, true); });
-document.addEventListener("keydown", (e) => {
-  const k = e.target.dataset?.msq;
-  if (k && e.key === "Escape") { msClose(k); flushRender(); }
-});
 document.addEventListener("focusout", (e) => {
-  const k = e.target.dataset?.msq;
+  const k = e.target.closest?.("[data-ms]")?.dataset.ms;
   if (!k) return;
   setTimeout(() => {
+    // A pointer press is handled when it's released (see pointerEnd).
+    if (pointerDown) return;
     const a = document.activeElement;
     if (a?.closest?.(`[data-ms="${k}"]`)) return;
     if (!document.querySelector(`[data-ms="${k}"] .ms-list`)?.hidden) msClose(k);
@@ -1121,7 +1201,7 @@ document.addEventListener("focusout", (e) => {
   }, 0);
 });
 
-const go = (n) => { S.step = n; save(); render(); window.scrollTo({ top: 0 }); };
+const go = (n) => { S.step = n; shippingNotice = ""; save(); render(); window.scrollTo({ top: 0 }); };
 document.addEventListener("click", (e) => {
   try { handleClick(e); } finally { flushRender(); }
 });
@@ -1172,7 +1252,7 @@ function handleClick(e) {
   if (d.zdelcond) { const [a, b] = d.zdelcond.split(":").map(Number); z.ownRates[a].conditions.splice(b, 1); save(); render(); return; }
   if (d.zdelcr !== undefined) { z.collRules.splice(Number(d.zdelcr), 1); save(); render(); return; }
   if (d.editcoll) { collModal(S.collections.find((c) => c.id === d.editcoll)); return; }
-  if (d.delcoll) { S.collections = S.collections.filter((c) => c.id !== d.delcoll); save(); render(); return; }
+  if (d.delcoll) { deleteCollection(d.delcoll); return; }
   switch (t.id) {
     case "reset": resetModal(); break;
     case "start": S.started = true; save(); render(); window.scrollTo({ top: 0 }); break;
@@ -1215,10 +1295,16 @@ document.addEventListener("input", (e) => {
   else if (d.zcr) { const [a, b] = d.zcr.split(":"); z.collRules[Number(a)][b] = t.value; save(); }
   else if (d.zt) { const [a, b] = d.zt.split(":"); z.typeAdj[a][b] = t.value; save(); }
 });
-// Number inputs re-render on change (blur) so validation notes and the rate example stay current.
+// Zone inputs re-render on change so validation notes and the rate example stay current. A change fired by
+// blur during a press (say, on Next) waits for the release: re-rendering now would replace the button being
+// pressed and swallow the click.
 document.addEventListener("change", (e) => {
   const t = e.target, d = t.dataset;
-  const rerender = () => { save(); const y = window.scrollY; render(); window.scrollTo(0, y); };
+  const rerender = () => {
+    save();
+    if (pointerDown) { pendingRender = true; return; }
+    const y = window.scrollY; render(); window.scrollTo(0, y);
+  };
   if (d.cf) { S.data[d.cf] = t.checked ? "Yes" : ""; rerender(); return; }
   if (d.file) { attachFile(d.file, t); return; }
   if (d.rr) { S.data[d.f] = t.value; rerender(); return; }
@@ -1254,7 +1340,8 @@ document.addEventListener("change", (e) => {
     return;
   }
   if (d.zcr) { const [a, b] = d.zcr.split(":"); z.collRules[Number(a)][b] = t.value; rerender(); return; }
-  if (d.f && !d.rr && t.type === "number") rerender();
+  // A date can reveal a follow-up question (switch_deadline shows switch_reason).
+  if (d.f && !d.rr && t.type === "date") rerender();
 });
 
 /* ---------- boot ---------- */

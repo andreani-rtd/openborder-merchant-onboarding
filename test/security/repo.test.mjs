@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,11 +41,42 @@ test("public/ has no inline scripts or third-party assets, so the CSP holds", ()
   assert.doesNotMatch(read("public/app.js"), /\beval\(|new Function|\son[a-z]+=["']/);
 });
 
-test("no internal names, prototypes or dead integrations in shipped files", () => {
-  const banned = [/Gowtham/i, /ob-external-onboarding-flow-v2/i, /tam\.openborderx\.com/i, /portless/i, /window\.claude/, /\bMSA\b/, /msa[-_ ]?extract/i, /Daily Greens/i, /allowFileDiscovery/];
+// Internal people, site and host names are listed only as SHA-256 hashes, so this test doesn't
+// itself put them back into the repo. Every word, and every dot- or hyphen-joined run of words, is checked.
+const BANNED_NAME_HASHES = new Set([
+  "9b73527468d6ac9f206483844bfc1d456dffc1a5caaf00ced1afd2d7540844aa",
+  "059be12b94ab789f3800aa5970aa680177479eb78d81e879e019a37082497385",
+  "0f419091a843b33e84789675bd74a4d897b8e61be2b2ace2fb638ca8f81c0033",
+  "92ec12f1bea0fd896ef54aa6910deaecde678b582b647d5fc854509e2724393a",
+]);
+const sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
+function bannedNamesIn(text) {
+  const hits = new Set();
+  for (const [token] of text.toLowerCase().matchAll(/[a-z0-9]+(?:[.-][a-z0-9]+)*/g)) {
+    const parts = [...token.matchAll(/[a-z0-9]+/g)].map((m) => [m.index, m.index + m[0].length]);
+    for (let i = 0; i < parts.length; i++) for (let j = i; j < parts.length; j++) {
+      const run = token.slice(parts[i][0], parts[j][1]);
+      if (BANNED_NAME_HASHES.has(sha(run))) hits.add(run);
+    }
+  }
+  return [...hits];
+}
+
+test("the banned-name check finds names inside hostnames, paths and sentences", () => {
+  // Built at runtime from pieces so no banned name is spelled out here.
+  const host = ["tam", "openborder" + "x", "com"].join(".");
+  assert.deepEqual(bannedNamesIn(`see https://${host}/x`), [host, host.split(".").slice(1).join(".")]);
+  assert.deepEqual(bannedNamesIn("nothing to see at openborder.com"), []);
+});
+
+test("no internal names, prototypes or dead integrations in shipped files or tests", () => {
+  const banned = [/portless/i, /window\.claude/, /\bMSA\b/, /msa[-_ ]?extract/i, /Daily Greens/i, /allowFileDiscovery/];
   for (const f of sourceFiles()) {
     const text = read(f);
     for (const re of banned) assert.doesNotMatch(text, re, `${f} matches ${re}`);
+  }
+  for (const f of [...sourceFiles(), ...walk("test"), "package.json", "playwright.config.mjs"]) {
+    assert.deepEqual(bannedNamesIn(read(f)), [], `${f} names an internal person, site or host`);
   }
 });
 

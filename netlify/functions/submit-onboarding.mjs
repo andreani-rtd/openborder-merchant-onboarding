@@ -8,12 +8,17 @@ import { LIMITS, validatePayload, isEmail } from "../../shared/schema.mjs";
 import { readConfig } from "../lib/config.mjs";
 import { accessCodeMatches, isJsonContentType, isSameOrigin, clientIp, createRateLimiter } from "../lib/security.mjs";
 import { validateTaxForms, formMetadata } from "../lib/files.mjs";
-import { emailSubject, emailBody, docHtml, slackMessage } from "../lib/compose.mjs";
+import { emailSubject, emailBody, prepareDocHtml, slackMessage } from "../lib/compose.mjs";
 import { GOOGLE_ENDPOINTS, googleAccessToken, driveUpload } from "../lib/google-drive.mjs";
 import { OBGPT_EVENT, obgptHandoff } from "../lib/obgpt.mjs";
 
 // Netlify caps synchronous function request bodies near 6 MB.
 export const MAX_BODY_BYTES = 5_900_000;
+// A stalled SMTP server, Google or Slack can't hold the function open: each connection has its own
+// timeouts, and the whole delivery is cut off at DELIVERY_TIMEOUT_MS. OBGPT (at most 10 s) runs after it.
+export const SMTP_TIMEOUTS = { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000 };
+export const DELIVERY_TIMEOUT_MS = 40_000;
+export const SLACK_TIMEOUT_MS = 5_000;
 
 const json = (status, data, headers = {}) => new Response(JSON.stringify(data), {
   status,
@@ -28,9 +33,19 @@ export function createHandler(deps = {}) {
   const endpoints = { ...GOOGLE_ENDPOINTS, ...deps.endpoints };
   const log = deps.logger ?? console;
   const now = deps.now ?? (() => new Date());
+  const deliveryTimeoutMs = deps.deliveryTimeoutMs ?? DELIVERY_TIMEOUT_MS;
   let limiter = deps.rateLimiter;
 
   return async function handler(req, context = {}) {
+    try {
+      return await handle(req, context);
+    } catch (err) {
+      log.error(`Onboarding submission failed unexpectedly: ${err?.stack || err}`);
+      return json(500, { error: UNAVAILABLE });
+    }
+  };
+
+  async function handle(req, context) {
     if (req.method !== "POST") return json(405, { error: "Method not allowed" }, { Allow: "POST" });
 
     const cfg = readConfig(env);
@@ -84,10 +99,16 @@ export function createHandler(deps = {}) {
     const prefillJson = JSON.stringify(payload.intake_prefill);
     if (Buffer.byteLength(onboardingJson, "utf8") > LIMITS.payloadJsonBytes) return json(413, { error: "Submission too large" });
 
+    // Everything is rendered before anything is sent or uploaded, so a rendering bug fails the request
+    // cleanly instead of leaving half a delivery behind.
     const sub = { payload, forms: files.forms, onboardingJson, prefillJson };
+    if (cfg.mode === "tam-doc") sub.doc = prepareDocHtml(payload);
+    else sub.mail = { subject: emailSubject(payload), text: emailBody(payload) };
+
     let delivered;
+    const deadline = AbortSignal.timeout(deliveryTimeoutMs);
     try {
-      delivered = cfg.mode === "tam-doc" ? await toDriveAndSlack(sub, cfg) : await toOperations(sub, cfg);
+      delivered = cfg.mode === "tam-doc" ? await toDriveAndSlack(sub, cfg, deadline) : await toOperations(sub, cfg, deadline);
     } catch (err) {
       log.error(`Onboarding delivery (${cfg.mode}) failed: ${err?.message || err}`);
       return json(502, { error: cfg.mode === "tam-doc" ? "We couldn’t save your answers. Please try again." : "We couldn’t send your answers. Please try again." });
@@ -103,38 +124,43 @@ export function createHandler(deps = {}) {
     }
     log.info?.(`Onboarding submitted for ${JSON.stringify(payload.brand_name)} via ${cfg.mode}; obgpt_handoff=${obgpt}`);
     return json(200, { ok: true, obgpt_handoff: obgpt });
-  };
+  }
 
-  async function toOperations({ payload, forms, onboardingJson, prefillJson }, cfg) {
+  async function toOperations({ payload, forms, onboardingJson, prefillJson, mail }, cfg, deadline) {
     const { host, port, user, pass, from, to } = cfg.smtp;
     const transport = createTransport({
       host, port, secure: port === 465, requireTLS: port === 587, auth: { user, pass },
-      disableFileAccess: true, disableUrlAccess: true,
+      disableFileAccess: true, disableUrlAccess: true, ...SMTP_TIMEOUTS,
     });
     const replyTo = payload.contacts.main.email;
-    await transport.sendMail({
+    const sending = transport.sendMail({
       from, to,
       ...(isEmail(replyTo) ? { replyTo } : {}),
-      subject: emailSubject(payload),
-      text: emailBody(payload),
+      subject: mail.subject,
+      text: mail.text,
       attachments: [
         { filename: "onboarding.json", content: onboardingJson, contentType: "application/json" },
         { filename: "intake-prefill.json", content: prefillJson, contentType: "application/json" },
         ...forms.map((f) => ({ filename: `${f.form} - ${f.filename}`, content: f.content, contentType: f.contentType })),
       ],
     });
+    try {
+      await untilDeadline(sending, deadline);
+    } finally {
+      transport.close?.();
+    }
     return { driveLinks: null };
   }
 
-  async function toDriveAndSlack({ payload, forms, onboardingJson, prefillJson }, cfg) {
+  async function toDriveAndSlack({ payload, forms, onboardingJson, prefillJson, doc: renderDoc }, cfg, deadline) {
     const { email, key, folder, taxFolder } = cfg.drive;
-    const token = await googleAccessToken({ email, key, fetch: fetchImpl, endpoints });
-    const up = (o) => driveUpload({ token, fetch: fetchImpl, endpoints, ...o });
+    const token = await googleAccessToken({ email, key, fetch: fetchImpl, endpoints, signal: deadline });
+    const up = (o) => driveUpload({ token, fetch: fetchImpl, endpoints, signal: deadline, ...o });
     const brand = payload.brand_name, stamp = payload.submitted_at.slice(0, 10);
 
     const taxLinks = [];
     for (const f of forms) {
-      const r = await up({ name: `${brand} - ${f.form} - ${f.filename}`, parent: taxFolder || folder, content: f.content, contentType: f.contentType });
+      const r = await up({ name: `${brand} - ${f.form}`, filename: f.filename, parent: taxFolder || folder, content: f.content, contentType: f.contentType });
       taxLinks.push({ form: f.form, filename: f.filename, url: r.url });
     }
     const full = await up({ name: `${brand} - onboarding.json (${stamp})`, parent: folder, mimeType: "application/json", content: onboardingJson, contentType: "application/json" });
@@ -146,7 +172,7 @@ export function createHandler(deps = {}) {
     ];
     const doc = await up({
       name: `${brand} - Merchant onboarding form (${stamp})`, parent: folder, mimeType: "application/vnd.google-apps.document",
-      content: docHtml(payload, links), contentType: "text/html; charset=UTF-8",
+      content: renderDoc(links), contentType: "text/html; charset=UTF-8",
     });
 
     // The Doc is saved, so a Slack problem shouldn't make the merchant resubmit.
@@ -154,7 +180,7 @@ export function createHandler(deps = {}) {
       try {
         const r = await fetchImpl(cfg.slackWebhook, {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(slackMessage(payload, doc.url)),
-          redirect: "error", signal: AbortSignal.timeout(5000),
+          redirect: "error", signal: AbortSignal.any([AbortSignal.timeout(SLACK_TIMEOUT_MS), deadline]),
         });
         if (!r.ok) log.error(`Slack post failed: HTTP ${r.status}`);
       } catch (err) { log.error(`Slack post failed: ${err?.message || err}`); }
@@ -162,6 +188,15 @@ export function createHandler(deps = {}) {
 
     return { driveLinks: { doc: doc.url, onboarding_json: full.url, intake_prefill: prefill.url, tax_forms: taxLinks } };
   }
+}
+
+function untilDeadline(promise, signal) {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason ?? new Error("Delivery timed out"));
+    signal.addEventListener("abort", stop, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
 }
 
 export default createHandler();

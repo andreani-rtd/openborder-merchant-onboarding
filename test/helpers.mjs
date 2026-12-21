@@ -59,7 +59,8 @@ const VALID = {
   product_collections: [{ name: "Heavy tubs", skus: ["TUB-001", "TUB-002"] }],
   products: { made_in: "United States", contains: ["Cosmetics or active ingredients"], skus_not_for_international: ["SKU-NOPE"], wholesale: "No", high_value: "No" },
   billing: { tax_id: "12-3456789", tax_id_unknown: false, tax_country: "US", invoice_currency: "USD", address_same_as_business: true, address: { line1: "1 Main St", city: "Austin", country: "US" } },
-  acknowledgements: [{ id: "c2", text: "Setup takes 2 to 3 weeks.", accepted: true }, { id: "c9", text: "DTC only.", accepted: true }],
+  // Shopify Plus launching in GB (tax-inclusive) and DE (EU): everything except the Grow/Advanced discount note.
+  acknowledgements: ["c1", "c2", "c3", "c5", "c6", "c7", "c8", "c9"].map((id) => ({ id, accepted: true })),
 };
 export const validInput = (patch) => {
   const p = clone(VALID);

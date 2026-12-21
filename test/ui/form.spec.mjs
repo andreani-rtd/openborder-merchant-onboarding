@@ -125,7 +125,7 @@ test("modals are attached to the page and fully removed on close", async ({ page
   await expect(page.locator("#modal-root")).toHaveCount(0);
 });
 
-test("merchants enter their own collections, and deleting one cleans up the rules using it", async ({ page, app }) => {
+test("merchants enter their own collections, and deleting one removes its collection rates and flags rates that used it", async ({ page, app }) => {
   await open(page, app, fullDraft(STEP.shipping));
   await expect(page.getByText(/Daily Greens/)).toHaveCount(0);
   await page.locator("#addcoll").click();
@@ -148,7 +148,7 @@ test("merchants enter their own collections, and deleting one cleans up the rule
   await page.locator(`[data-delcoll="${id}"]`).click();
   z = (await stored(page)).zones[0];
   expect(z.collRules).toHaveLength(0);
-  expect(z.ownRates[0].conditions).toHaveLength(0);
+  expect(z.ownRates[0].conditions).toEqual([expect.objectContaining({ type: "Product collection", value: "" })]);
 });
 
 test("a decrease over 100% is flagged and blocks the step", async ({ page, app }) => {

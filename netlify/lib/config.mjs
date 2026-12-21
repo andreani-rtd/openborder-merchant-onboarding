@@ -9,6 +9,8 @@ const NEEDS = {
 
 const v = (env, k) => (env[k] || "").trim();
 const int = (env, k, d) => (/^\d+$/.test(v(env, k)) ? Number(v(env, k)) : d);
+const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+export const OBGPT_TIMEOUT = { min: 100, max: 10_000, default: 5_000 };
 
 function webhookUrl(raw) {
   if (!raw) return { url: "" };
@@ -48,6 +50,6 @@ export function readConfig(env = process.env) {
       taxFolder: v(env, "TAX_FORMS_DRIVE_FOLDER_ID"),
     },
     slackWebhook: v(env, "SLACK_WEBHOOK_URL"),
-    obgpt: { url: obgpt.url, invalid: !!obgpt.invalid, secret: env.OBGPT_WEBHOOK_SECRET || "", timeoutMs: int(env, "OBGPT_TIMEOUT_MS", 5000) },
+    obgpt: { url: obgpt.url, invalid: !!obgpt.invalid, secret: env.OBGPT_WEBHOOK_SECRET || "", timeoutMs: clamp(int(env, "OBGPT_TIMEOUT_MS", OBGPT_TIMEOUT.default), OBGPT_TIMEOUT.min, OBGPT_TIMEOUT.max) },
   };
 }

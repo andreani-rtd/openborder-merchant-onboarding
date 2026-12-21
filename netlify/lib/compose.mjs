@@ -9,26 +9,32 @@ const names = (codes) => codes.map(countryName).join(", ");
 const addr = (a) => [a.line1, a.line2, a.city, a.state, a.postal, countryName(a.country)].filter(Boolean).join(", ");
 const who = (x) => [x.name, x.title && `(${x.title})`, x.email && `<${x.email}>`, x.phone].filter(Boolean).join(" ");
 const yn = (b) => (b == null ? "" : b ? "Yes" : "No");
-const pct = (a) => `${a.type === "Decrease" ? "−" : "+"}${a.percent ?? 0}%`;
+const pct = (a) => `${a?.type === "Decrease" ? "−" : "+"}${a?.percent ?? 0}%`;
+// Lookups never fall through to Object.prototype, whatever string reaches them.
+const label = (map, k, fallback = "") => (typeof k === "string" && Object.hasOwn(map, k) ? map[k] : fallback);
+const lower = (s) => String(s ?? "").toLowerCase();
+
+function conditionText(c) {
+  if (c?.type === "Order type") return `order type is ${label(ORDER_TYPES, c.value, String(c.value ?? ""))}`;
+  if (c?.type === "Product collection") return `cart has products in “${String(c.value ?? "")}”`;
+  return [lower(c?.type) || "condition", lower(c?.comparison), c?.value, c?.unit].filter((x) => x != null && x !== "").join(" ");
+}
 
 function zoneText(z) {
   const lines = [`Countries: ${z.countries.map((c) => c.name).join(", ") || "none"}`];
   if (z.rate_mode === "custom") {
     z.custom_rates.forEach((r, i) => {
-      const conds = r.conditions.map((c) =>
-        c.type === "Order type" ? `order type is ${ORDER_TYPES[c.value] || c.value}`
-          : c.type === "Product collection" ? `cart has products in “${c.value}”`
-            : `${c.type.toLowerCase()} ${String(c.comparison || "").toLowerCase()} ${c.value} ${c.unit}`.trim());
+      const conds = (r.conditions || []).map(conditionText);
       lines.push(`Rate ${i + 1}: ${r.name || z.name || "Rate"} ${r.amount ?? "?"} ${r.currency || ""}${conds.length ? ` when ${conds.join(" and ")}` : ""}`);
     });
   } else {
     const a = z.adjustment;
     lines.push(a.mode === "all_orders" ? `OpenBorder rates, ${pct(a.all_orders)} on all orders`
-      : a.mode === "by_order_type" ? `OpenBorder rates by order type: ${Object.entries(a.by_order_type).map(([k, v]) => `${ORDER_TYPES[k]} ${pct(v)}`).join(", ")}`
+      : a.mode === "by_order_type" ? `OpenBorder rates by order type: ${Object.entries(a.by_order_type || {}).map(([k, v]) => `${label(ORDER_TYPES, k, k)} ${pct(v)}`).join(", ")}`
         : "OpenBorder rates at cost");
     for (const r of z.collection_rules) {
-      const v = r.action === "Free shipping" ? "free shipping" : r.action === "Flat rate" ? `flat ${r.value}` : `${r.action === "Decrease" ? "−" : "+"}${r.value}%`;
-      lines.push(`Collection “${r.collection}” (${r.order_type === "all" ? "all order types" : ORDER_TYPES[r.order_type]}): ${v}`);
+      const v = r.action === "Free shipping" ? "free shipping" : r.action === "Flat rate" ? `flat ${r.value ?? "?"}` : `${r.action === "Decrease" ? "−" : "+"}${r.value ?? "?"}%`;
+      lines.push(`Collection “${r.collection}” (${r.order_type === "all" ? "all order types" : label(ORDER_TYPES, r.order_type, "order type not set")}): ${v}`);
     }
   }
   return lines.join("\n");
@@ -116,7 +122,9 @@ export function emailBody(p) {
 export const escHtml = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 const safeUrl = (u) => (/^https:\/\/[^\s"'<>]+$/.test(String(u || "")) ? u : "");
 
-export function docHtml(p, links = []) {
+// Renders every section up front and returns a function that only appends the file links. The handler
+// calls this before uploading anything, so a rendering problem can't leave orphaned files in Drive.
+export function prepareDocHtml(p) {
   const F = "font-family:Manrope,Arial,Helvetica,sans-serif;";
   const cell = "font-size:9.5pt;padding:6px 8px;border:1px solid #dde2df;vertical-align:top;";
   const h2 = (t) => `<h2 style="${F}font-size:14pt;font-weight:700;color:#0b0f0f;margin:20px 0 4px">${escHtml(t)}</h2>`;
@@ -128,10 +136,14 @@ export function docHtml(p, links = []) {
       + s.rows.map(([k, v]) => `<tr><td style="${cell}width:38%;background:#f6f8f6;color:#3c4544;font-weight:700">${escHtml(k)}</td><td style="${cell}color:#0b0f0f">${escHtml(v).replace(/\n/g, "<br>")}</td></tr>`).join("")
       + `</table>`;
   }
-  const files = links.filter((l) => safeUrl(l.url));
-  if (files.length) html += h2("Files") + `<ul style="${F}">` + files.map((l) => `<li style="font-size:9.5pt"><a href="${escHtml(l.url)}">${escHtml(l.label)}</a></li>`).join("") + `</ul>`;
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${escHtml(p.brand_name)}</title></head><body style="${F}">${html}</body></html>`;
+  const title = escHtml(p.brand_name);
+  return (links = []) => {
+    const files = links.filter((l) => safeUrl(l.url));
+    const list = files.length ? h2("Files") + `<ul style="${F}">` + files.map((l) => `<li style="font-size:9.5pt"><a href="${escHtml(l.url)}">${escHtml(l.label)}</a></li>`).join("") + `</ul>` : "";
+    return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body style="${F}">${html}${list}</body></html>`;
+  };
 }
+export const docHtml = (p, links = []) => prepareDocHtml(p)(links);
 
 // Slack mrkdwn has no backslash escape, so the formatting characters are swapped for their full-width forms.
 // &, < and > become entities, which stops <!channel>, <!here>, <@user> and <url|text> from being parsed.

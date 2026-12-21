@@ -12,6 +12,8 @@ export const LIMITS = {
   phone: 60,
   sku: 100,
   skus: 500,
+  skuExclusionChars: 50_000,
+  skuExclusions: 5_000,
   contacts: 20,
   locations: 20,
   zones: 30,
@@ -150,6 +152,23 @@ export const COMPARISONS = ["Greater than", "Less than", "Greater than or equal"
 export const WEIGHT_UNITS = ["g", "kg", "lbs", "oz"];
 export const TAX_FORMS = { w9: "W-9", w8: "W-8BEN" };
 
+// The acknowledgements the merchant ticks on the "Before we start" step. The server only accepts these ids,
+// requires every one that applies to be accepted, and always renders this text rather than the caller's.
+const GROW_OR_ADVANCED = ["Grow", "Advanced"];
+export const ACKNOWLEDGEMENTS = [
+  { id: "c1", when: (x) => x.platform === "shopify", text: "We’ll approve OpenBorder’s Shopify collaborator request with full access: Products, Orders, Shipping and delivery, Taxes and duties, Checkout, Markets, Domains, Apps and Locations.", hint: "This lets our team set up international checkout and shipping in your store." },
+  { id: "c2", text: "Setup takes about 2 to 3 weeks, including a 2 to 3 day test order. There are no Friday launches." },
+  { id: "c3", text: "Only international orders change. Domestic checkout stays the same." },
+  { id: "c4", when: (x) => x.platform === "shopify" && GROW_OR_ADVANCED.includes(x.shopify_plan), text: "On Shopify Grow and Advanced plans, duties and taxes are calculated on the price before discount codes.", hint: "So a discount code lowers the product price, but not the duties and taxes." },
+  { id: "c5", when: (x) => !x.launch.length || x.launch.some(isTaxInclusive), text: "VAT will be built into product prices for the UK, EU and Australia.", hint: "VAT is the sales tax in those countries. Shoppers there expect prices that already include it." },
+  { id: "c6", when: (x) => x.platform === "shopify", text: "Replacement and influencer orders must be created in Shopify as draft orders." },
+  { id: "c7", text: "OpenBorder will send a seller-of-record clause to add to our Terms and Conditions.", hint: "A short paragraph for your store’s terms that explains OpenBorder’s role in international orders." },
+  { id: "c8", when: (x) => !x.launch.length || x.launch.some(isEU), text: "EU customers need a withdrawal button and an EU returns policy on our storefront.", hint: "EU shoppers have a legal right to cancel online orders, and your store needs a clear way for them to do it." },
+  { id: "c9", text: "Only direct-to-consumer orders are supported, not wholesale." },
+];
+// x is { platform, shopify_plan, launch: [country codes] }.
+export const requiredAcknowledgements = (x) => ACKNOWLEDGEMENTS.filter((a) => !a.when || a.when(x));
+
 /* ---------------- text and email rules ---------------- */
 
 // Control characters, Unicode line/paragraph separators and bidi overrides. Never useful in form answers,
@@ -157,7 +176,9 @@ export const TAX_FORMS = { w9: "W-9", w8: "W-8BEN" };
 const CTRL = /[\u0000-\u001F\u007F-\u009F\u2028\u2029\u202A-\u202E\u2066-\u2069]/g;
 const CTRL_KEEP_NL = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029\u202A-\u202E\u2066-\u2069]/g;
 
-export const EMAIL_RE = /^[a-z0-9._+-]{1,64}@[a-z0-9.-]+\.[a-z]{2,}$/i;
+// Dot-separated atoms in the local part, and hostname labels that start and end with a letter or digit.
+// Every repetition is anchored on a literal dot, so matching stays linear.
+export const EMAIL_RE = /^(?=[^@]{1,64}@)[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 // The length check runs before the regex so a huge string can't make the regex backtrack for long.
 export const isEmail = (s) => typeof s === "string" && s.length <= LIMITS.email && EMAIL_RE.test(s);
 
@@ -169,7 +190,7 @@ export const cleanMultiline = (s) => String(s ?? "").replace(/\r\n?/g, "\n").rep
 function text(max = LIMITS.text, { multiline = false, required = false } = {}) {
   return (v, p, e) => {
     if (v == null || v === "") { if (required) e.push(`${p} is required`); return ""; }
-    if (typeof v !== "string" && typeof v !== "number") { e.push(`${p} must be text`); return ""; }
+    if (typeof v !== "string") { e.push(`${p} must be text`); return ""; }
     const s = multiline ? cleanMultiline(v) : cleanLine(v);
     if (required && !s) { e.push(`${p} is required`); return ""; }
     if (s.length > max) { e.push(`${p} must be ${max} characters or fewer`); return s.slice(0, max); }
@@ -212,9 +233,16 @@ function countryCode({ required = false } = {}) {
     return v;
   };
 }
+// Date.parse("2027-02-31") rolls over to March 3, so the parts must survive a round trip.
+export function isCalendarDate(v) {
+  const m = typeof v === "string" && /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+}
 const date = () => (v, p, e) => {
   if (v == null || v === "") return null;
-  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) { e.push(`${p} must be a date`); return null; }
+  if (!isCalendarDate(v)) { e.push(`${p} must be a date`); return null; }
   return v;
 };
 function list(item, max) {
@@ -282,15 +310,15 @@ const INPUT_SHAPE = obj({
   shipping_zones: list(obj({
     name: text(T), countries: list(countryCode(), COUNTRIES.length), rate_mode: oneOf(["openborder", "custom"]),
     adjustment: obj({ mode: oneOf(["none", "all_orders", "by_order_type"]), all_orders: adjustment(), by_order_type: obj({ one_time: adjustment(), subscription: adjustment(), mixed: adjustment() }) }),
-    collection_rules: list(obj({ collection: text(T), order_type: oneOf(["all", ...Object.keys(ORDER_TYPES)]), action: oneOf(COLLECTION_ACTIONS), value: num(0, 100000) }), LIMITS.collectionRules),
+    collection_rules: list(obj({ collection: text(T, { required: true }), order_type: oneOf(["all", ...Object.keys(ORDER_TYPES)], { required: true }), action: oneOf(COLLECTION_ACTIONS, { required: true }), value: num(0, 100000) }), LIMITS.collectionRules),
     custom_rates: list(obj({
       name: text(T), amount: num(0, 100000), currency: oneOf(CURRENCIES),
-      conditions: list(obj({ type: oneOf(CONDITION_TYPES), comparison: oneOf(COMPARISONS), value: text(T), unit: text(10) }), LIMITS.conditions),
+      conditions: list(obj({ type: oneOf(CONDITION_TYPES, { required: true }), comparison: oneOf(COMPARISONS), value: text(T), unit: text(10) }), LIMITS.conditions),
     }), LIMITS.rates),
   }), LIMITS.zones),
   product_collections: list(obj({ name: text(T), skus: list(text(LIMITS.sku), LIMITS.skus) }), LIMITS.collections),
   products: obj({
-    made_in: text(T), contains: list(oneOf(CONTAINS), CONTAINS.length), skus_not_for_international: list(text(LIMITS.sku), LIMITS.skus),
+    made_in: text(T), contains: list(oneOf(CONTAINS), CONTAINS.length), skus_not_for_international: list(text(LIMITS.sku), LIMITS.skuExclusions),
     wholesale: oneOf(FREQUENCY), wholesale_share: num(0, 100), high_value: oneOf(FREQUENCY), high_value_share: num(0, 100),
     notes: text(LONG, { multiline: true }),
   }),
@@ -298,7 +326,7 @@ const INPUT_SHAPE = obj({
     tax_id: text(60), tax_id_unknown: bool(), tax_country: countryCode(), invoice_currency: text(20),
     address: address(), address_same_as_business: bool(),
   }),
-  acknowledgements: list(obj({ id: text(20), text: text(LONG), accepted: bool() }), 20),
+  acknowledgements: list(obj({ id: text(20, { required: true }), text: text(LONG), accepted: bool() }), ACKNOWLEDGEMENTS.length),
 });
 
 /* ---------------- derived values ---------------- */
@@ -400,6 +428,43 @@ export function intakePrefill(p) {
 
 /* ---------------- validate + derive ---------------- */
 
+// Each condition type carries exactly the fields that type needs, so nothing downstream ever renders a
+// condition it doesn't understand. Returns null (after reporting an error) for anything malformed.
+function normalizeCondition(c, at, collections, err) {
+  if (!c.type) return null;
+  if (c.type === "Order type") {
+    if (!Object.hasOwn(ORDER_TYPES, c.value)) { err(`${at}: pick an order type`); return null; }
+    return { type: c.type, value: c.value };
+  }
+  if (c.type === "Product collection") {
+    if (!c.value) { err(`${at}: pick a collection`); return null; }
+    if (!collections.has(c.value)) { err(`${at}: collection “${c.value}” doesn’t exist`); return null; }
+    return { type: c.type, value: c.value };
+  }
+  const units = c.type === "Order value" ? CURRENCIES : WEIGHT_UNITS;
+  const n = c.value.trim() ? Number(c.value) : NaN;
+  if (!c.comparison) { err(`${at}: pick a comparison`); return null; }
+  if (!Number.isFinite(n) || n < 0 || n > 1e7) { err(`${at}: the threshold must be a number of 0 or more`); return null; }
+  if (!units.includes(c.unit)) { err(`${at}: the unit must be one of ${units.join(", ")}`); return null; }
+  return { type: c.type, comparison: c.comparison, value: c.value, unit: c.unit };
+}
+
+// Only canonical ids are accepted, rewritten text is refused, and the output always carries the canonical text.
+function canonicalAcknowledgements(given, ctx, err) {
+  const byId = new Map();
+  for (const a of given) {
+    const def = ACKNOWLEDGEMENTS.find((x) => x.id === a.id);
+    if (!def) { err(`acknowledgements: “${a.id}” isn’t one of ours`); continue; }
+    if (byId.has(a.id)) { err(`acknowledgements: “${a.id}” is listed twice`); continue; }
+    if (a.text && a.text !== cleanLine(def.text)) err(`acknowledgements: the text of “${a.id}” was changed`);
+    byId.set(a.id, a);
+  }
+  const required = requiredAcknowledgements(ctx);
+  const missing = required.filter((d) => byId.get(d.id)?.accepted !== true);
+  if (missing.length) err(`acknowledgements must all be accepted (missing ${missing.map((d) => d.id).join(", ")})`);
+  return required.map((d) => ({ id: d.id, text: d.text, accepted: byId.get(d.id)?.accepted === true }));
+}
+
 // Validates a payload built by the browser and returns the canonical onboarding.json content.
 // Unknown keys are dropped, and server-owned fields (bot_tasks, tax_forms, intake_prefill, submitted_at)
 // are always recomputed, so nothing a caller sends for them is kept.
@@ -457,14 +522,20 @@ export function validatePayload(input, { taxForms = [], submittedAt = new Date()
       else zoneOf[c] = i;
     }
     const adjs = z.adjustment.mode === "all_orders" ? [z.adjustment.all_orders] : z.adjustment.mode === "by_order_type" ? Object.values(z.adjustment.by_order_type) : [];
-    for (const a of adjs) if (a.type === "Decrease" && a.percent > 100) err(`shipping_zones[${i}]: a decrease can’t be more than 100%`);
+    for (const a of adjs) {
+      if (!a.type || a.percent == null) err(`shipping_zones[${i}]: each price adjustment needs a type and a percentage`);
+      else if (a.type === "Decrease" && a.percent > 100) err(`shipping_zones[${i}]: a decrease can’t be more than 100%`);
+    }
     for (const r of z.collection_rules) {
       if (r.collection && !collections.has(r.collection)) err(`shipping_zones[${i}]: collection “${r.collection}” doesn’t exist`);
+      if (r.action === "Free shipping") r.value = null;
+      else if (r.action && r.value == null) err(`shipping_zones[${i}]: collection “${r.collection}” needs a value`);
       if (r.action === "Decrease" && r.value > 100) err(`shipping_zones[${i}]: a decrease can’t be more than 100%`);
     }
     z.custom_rates.forEach((r, ri) => {
-      if (z.rate_mode === "custom" && r.amount == null) err(`shipping_zones[${i}].custom_rates[${ri}].amount is required`);
-      for (const c of r.conditions) if (c.type === "Product collection" && c.value && !collections.has(c.value)) err(`shipping_zones[${i}]: collection “${c.value}” doesn’t exist`);
+      const at = `shipping_zones[${i}].custom_rates[${ri}]`;
+      if (z.rate_mode === "custom" && r.amount == null) err(`${at}.amount is required`);
+      r.conditions = r.conditions.map((c, ci) => normalizeCondition(c, `${at}.conditions[${ci}]`, collections, err)).filter(Boolean);
     });
     return {
       name: z.name, countries: codes.map((c) => ({ code: c, name: countryName(c) })), rate_mode: z.rate_mode || "openborder",
@@ -478,7 +549,7 @@ export function validatePayload(input, { taxForms = [], submittedAt = new Date()
 
   p.products.contains = uniq(p.products.contains);
   p.products.skus_not_for_international = uniq(p.products.skus_not_for_international);
-  if (p.acknowledgements.some((a) => a.accepted !== true)) err("acknowledgements must all be accepted");
+  p.acknowledgements = canonicalAcknowledgements(p.acknowledgements, { platform: p.platform, shopify_plan: p.shopify_plan, launch: m.launch }, err);
 
   const out = { schema_version: SCHEMA_VERSION, submitted_at: submittedAt, ...p, tax_forms: taxForms };
   out.bot_tasks = deriveBotTasks(out);
