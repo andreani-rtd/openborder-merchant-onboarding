@@ -912,18 +912,19 @@ P.review = (d, V) => {
     if (errors.length) h += `<div class="note warn"><span class="ic">⚠️</span><div><b>A few answers need another look:</b><br>${errors.slice(0, 6).map(esc).join("<br>")}</div></div>`;
   }
   if (!accessCode()) h += '<div class="note warn"><span class="ic">⚠️</span><div>This page was opened without the personal link from your OpenBorder email, so it can’t be submitted yet. Open that link again; your answers stay saved on this device.</div></div>';
+  const OPTIONAL = true;
   const rows = [
     ["Brand", d.company_name], ["Legal name", d.legal_name], ["Product category", d.product_category === "Other" ? d.what_you_sell || "Other" : d.product_category],
     ["Store", shop(d) ? [d.shopify_store, d.shopify_plan ? `${d.shopify_plan} plan` : ""].filter(Boolean).join(" · ") : d.channel === "bigcommerce" ? `BigCommerce: ${d.bc_store || ""}` : d.channel === "direct_api" ? "Custom site or API" : ""],
     ["Main contact", who(d.pc_name, d.pc_email)],
     ["Fulfillment contact", d.ful_same === "Yes" ? "Same as main contact" : who(d.fc_contact_name, d.fc_contact_email)],
     ["Billing contact", d.bill_same === "Yes" ? "Same as main contact" : who(d.billing_name, d.billing_email)],
-    ["Also invite", S.contacts.filter((c) => c.name).map((c) => `${c.name} (${c.role || "no role"})`).join(", ")],
+    ["Also invite", S.contacts.filter((c) => c.name).map((c) => `${c.name} (${c.role || "no role"})`).join(", "), OPTIONAL],
     ["Ships from", [primaryName(d), d.fc_city, countryName(d.fc_country)].filter(Boolean).join(", ")],
     ["WMS", d.wms === "Other" ? `${d.wms_other || "Other"} (not integrated, OpenBorder portal)` : d.wms],
     ["Sell today in", V.existing.map(countryName).join(", ") || (d.live_intl === "No" ? "Not selling internationally yet" : "")],
-    ["Current provider", d.current_provider === "Other" ? d.current_provider_other : d.current_provider],
-    ["Must switch by", d.switch_deadline ? d.switch_deadline + (d.switch_reason ? ` (${d.switch_reason})` : "") : ""],
+    ["Current provider", d.current_provider === "Other" ? d.current_provider_other : d.current_provider, d.live_intl !== "Yes"],
+    ["Must switch by", d.switch_deadline ? d.switch_deadline + (d.switch_reason ? ` (${d.switch_reason})` : "") : "", OPTIONAL],
     ["Launch with OpenBorder", S.markets.map(countryName).join(", ")], ["Test first in", countryName(d.test_market)],
     ["Customers pay", (d.customer_pays || []).join(", ")], ["5% deferment fee", DEFERMENT[d.dt_fee]],
     ["Shipping zones", S.zones.map((z) => `${z.name || "Unnamed"} (${z.countries.length})`).join(", ")],
@@ -933,7 +934,7 @@ P.review = (d, V) => {
     ["Invoice currency", d.invoice_currency === "Other" ? d.invoice_currency_other : d.invoice_currency],
     ["Acknowledged", `${cfs.filter((f) => d[f.id] === "Yes").length} of ${cfs.length}`],
   ];
-  h += `<div class="review"><dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v ? esc(v) : '<span class="missing">Not provided</span>'}</dd>`).join("")}</dl></div>`;
+  h += `<div class="review"><dl>${rows.filter(([, v, opt]) => v || !opt).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v ? esc(v) : '<span class="missing">Not provided</span>'}</dd>`).join("")}</dl></div>`;
   h += '<p class="spaced"><button type="button" class="btn-text" id="download">Download a copy of my answers (JSON)</button></p>';
   h += `<h3 class="section-title">What happens next</h3>${trackerHTML(V, false)}`;
   return h;

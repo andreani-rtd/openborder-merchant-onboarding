@@ -230,6 +230,7 @@ tr:last-child td{border-bottom:0}
 .modal h3{margin:0 0 14px;font-size:17px}
 .modal p{margin:10px 0 0}
 .modal .actions{padding:14px 0 0;margin-top:18px}
+.modal .ms-list{position:static;max-height:200px;box-shadow:none}
 
 @media (prefers-reduced-motion:no-preference){.panel.enter{animation:rise .28s cubic-bezier(.2,.7,.2,1)}@keyframes rise{from{transform:translateY(8px)}to{transform:none}}}
 @media (prefers-reduced-motion:reduce){.sw2 span,.sw2 span::after{transition:none}}
